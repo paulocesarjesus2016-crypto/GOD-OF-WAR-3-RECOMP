@@ -24,25 +24,33 @@ New-Item -ItemType Directory -Force $objDir, $script:G3LogsDir | Out-Null
 
 $libs = 'user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib oleaut32.lib comdlg32.lib advapi32.lib comctl32.lib shlwapi.lib dwmapi.lib uuid.lib bcrypt.lib winmm.lib'
 
-# Audio embutido: launcher\assets\music.mp3 vira o recurso RCDATA 101 do EXE.
-$musicPath = Join-Path $script:G3Root 'launcher\assets\music.mp3'
+# Recursos embutidos no EXE: RCDATA 101 = launcher\assets\music.mp3, RCDATA 102 = launcher\assets\hero.jpg.
+$resLines = @()
+foreach ($pair in @(
+        @{ Id = 101; Name = 'music.mp3'; What = 'audio' },
+        @{ Id = 102; Name = 'hero.jpg'; What = 'arte de fundo' })) {
+    $p = Join-Path (Join-Path $script:G3Root 'launcher\assets') $pair.Name
+    if (Test-Path $p) {
+        $esc = (Resolve-Path $p).Path.Replace('\', '\\')
+        $resLines += ("{0} RCDATA `"{1}`"" -f $pair.Id, $esc)
+    } else {
+        Write-Warn ("launcher\assets\{0} ausente: compilando sem {1} embutida" -f $pair.Name, $pair.What)
+    }
+}
 $resArg = ''
-if (Test-Path $musicPath) {
+if ($resLines.Count -gt 0) {
     $rcExe = Join-Path (Split-Path -Parent $clang) 'llvm-rc.exe'
     if (-not (Test-Path $rcExe)) {
         $rcFound = Get-Command llvm-rc -ErrorAction SilentlyContinue
         if ($rcFound) { $rcExe = $rcFound.Source }
     }
-    if (-not $rcExe -or -not (Test-Path $rcExe)) { Fail 'llvm-rc nao encontrado (necessario para embutir launcher\assets\music.mp3)' }
-    $rcFile = Join-Path $objDir 'launcher_music.rc'
-    $resFile = Join-Path $objDir 'launcher_music.res'
-    $musicEsc = (Resolve-Path $musicPath).Path.Replace('\', '\\')
-    [IO.File]::WriteAllText($rcFile, "101 RCDATA `"$musicEsc`"`r`n", [Text.Encoding]::ASCII)
+    if (-not $rcExe -or -not (Test-Path $rcExe)) { Fail 'llvm-rc nao encontrado (necessario para embutir launcher\assets\music.mp3 e hero.jpg)' }
+    $rcFile = Join-Path $objDir 'launcher_res.rc'
+    $resFile = Join-Path $objDir 'launcher_res.res'
+    [IO.File]::WriteAllText($rcFile, (($resLines -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
     & $rcExe /nologo /FO $resFile $rcFile
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $resFile)) { Fail "llvm-rc falhou ao gerar $resFile (codigo $LASTEXITCODE)" }
     $resArg = " `"$resFile`""
-} else {
-    Write-Warn 'launcher\assets\music.mp3 ausente: launcher sera compilado sem audio embutido'
 }
 
 $srcArgs = ($sources | ForEach-Object { "`"$_`"" }) -join ' '

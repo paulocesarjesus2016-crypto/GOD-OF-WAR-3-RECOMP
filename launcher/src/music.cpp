@@ -1,4 +1,5 @@
 #include "music.h"
+#include "res.h"
 #include "util.h"
 
 #include <windows.h>
@@ -8,7 +9,6 @@
 
 namespace {
 
-const int kResId = 101;          // RCDATA 101: launcher\assets\music.mp3
 bool g_open = false;
 std::wstring g_temp_path;        // extracted embedded track (kept until Shutdown)
 
@@ -18,21 +18,6 @@ bool Mc(const wchar_t* cmd, std::wstring* out = nullptr)
     MCIERROR e = mciSendStringW(cmd, buf, 127, nullptr);
     if (out) *out = buf;
     return e == 0;
-}
-
-bool ResourceData(const void** data, DWORD* size)
-{
-    HRSRC h = FindResourceW(nullptr, MAKEINTRESOURCEW(kResId), RT_RCDATA);
-    if (!h) return false;
-    DWORD sz = SizeofResource(nullptr, h);
-    if (sz == 0) return false;
-    HGLOBAL g = LoadResource(nullptr, h);
-    if (!g) return false;
-    void* p = LockResource(g);
-    if (!p) return false;
-    *data = p;
-    *size = sz;
-    return true;
 }
 
 std::wstring TempDir()
@@ -71,23 +56,20 @@ std::wstring FindFile(const std::wstring& root)
 
 bool HasEmbedded()
 {
-    const void* data = nullptr;
-    DWORD size = 0;
-    return ResourceData(&data, &size);
+    return res::Has(res::kMusicId);
 }
 
 size_t EmbeddedSize()
 {
-    const void* data = nullptr;
-    DWORD size = 0;
-    return ResourceData(&data, &size) ? (size_t)size : 0;
+    return res::Size(res::kMusicId);
 }
 
 std::wstring EmbeddedPath()
 {
     const void* data = nullptr;
-    DWORD size = 0;
-    if (!ResourceData(&data, &size)) return {};
+    size_t size = 0;
+    if (!res::Find(res::kMusicId, &data, &size) || size == 0 || size > 0xFFFFFFFFull) return {};
+    DWORD dsize = (DWORD)size;
     if (!g_temp_path.empty() && util::FileExists(g_temp_path) && util::FileSize(g_temp_path) == size) {
         return g_temp_path;
     }
@@ -95,9 +77,9 @@ std::wstring EmbeddedPath()
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return {};
     DWORD wr = 0;
-    BOOL ok = WriteFile(h, data, size, &wr, nullptr);
+    BOOL ok = WriteFile(h, data, dsize, &wr, nullptr);
     CloseHandle(h);
-    if (!ok || wr != size) {
+    if (!ok || wr != dsize) {
         DeleteFileW(path.c_str());
         return {};
     }

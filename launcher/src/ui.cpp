@@ -1,11 +1,13 @@
 #include "ui.h"
 #include "music.h"
+#include "res.h"
 
 #include <objidl.h>
 #include <gdiplus.h>
 #include <commctrl.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <dwmapi.h>
 
 #include <algorithm>
@@ -186,6 +188,21 @@ std::wstring FindHeroArt(const AppState& a)
         }
     }
     return {};
+}
+
+// Embedded hero art (RCDATA 102): used when no local kratos/hero/background file exists.
+Bitmap* LoadEmbeddedHero()
+{
+    const void* data = nullptr;
+    size_t size = 0;
+    if (!res::Find(res::kHeroId, &data, &size) || size == 0 || size > 0xFFFFFFFFull) return nullptr;
+    IStream* st = SHCreateMemStream((const BYTE*)data, (UINT)size);
+    if (!st) return nullptr;
+    Bitmap* bmp = new Bitmap(st, FALSE);
+    st->Release();
+    if (bmp->GetLastStatus() == Ok && bmp->GetWidth() > 0) return bmp;
+    delete bmp;
+    return nullptr;
 }
 
 // ---------------------------------------------------------------------------
@@ -1927,7 +1944,7 @@ void PaintFooter(Canvas& c)
     const float LH = c.LH();
     c.VGrad(0, LH - 46.0f, c.LW(), 46.0f, 0x030406, 120, 0x030406, 215);
     c.Line(kMargin, LH - 46.0f, c.LW() - kMargin, LH - 46.0f, 0xFFFFFF, 22, 1.0f);
-    std::wstring left = L"GOW3-RECOMP 0.2.0";
+    std::wstring left = L"GOW3-RECOMP 0.2.1";
     float lw = c.TrackedW(left, 9.5f, L"Segoe UI", true, 1.5f);
     c.Tracked(left, 9.5f, L"Segoe UI", true, 1.5f, 0xD3A45E, 255, kMargin, LH - 46.0f, 46.0f, 1);
     c.Text(L"  \u00b7  launcher C++ nativo (Win32/GDI+)  \u00b7  runtime ps3recomp v0.20.0", 10.5f, 0, 0x8491A0,
@@ -2726,7 +2743,7 @@ void PaintWindow(HWND hwnd, HDC hdc)
     ui.s = s;
     ui.hits.clear();
 
-    // optional user-supplied hero art (launcher\assets\hero.png or beside the EXE)
+    // hero art: local override (kratos/hero/background) or embedded RCDATA 102
     if (!ui.hero_checked) {
         ui.hero_checked = true;
         std::wstring hp = FindHeroArt(a);
@@ -2735,6 +2752,7 @@ void PaintWindow(HWND hwnd, HDC hdc)
             if (bmp->GetLastStatus() == Ok && bmp->GetWidth() > 0) ui.hero = bmp;
             else delete bmp;
         }
+        if (!ui.hero) ui.hero = LoadEmbeddedHero();
     }
     // cached procedural background for the current client size / DPI
     if (!ui.bg_cache || ui.bg_w != W || ui.bg_h != H || ui.bg_s != s) {

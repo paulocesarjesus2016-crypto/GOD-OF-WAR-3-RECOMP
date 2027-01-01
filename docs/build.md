@@ -6,7 +6,7 @@
 |---|---|---|
 | Python 3.10+ | lift (tools do SDK) e decrypt | `python`/`python3` no PATH ou `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`; o `setup.ps1` cria `.venv\Scripts\python.exe` que tem prioridade |
 | `clang-cl` (LLVM) | compila runtime, TUs lifted, SPU e launcher | `GOW3_CLANG_CL` → `PORT_LLVM\bin\clang-cl.exe` → `%LOCALAPPDATA%\AllStarsPort\LLVM\bin\clang-cl.exe` → `clang-cl` no PATH → `C:\Program Files\LLVM\bin` |
-| `llvm-rc` (LLVM) | embute `launcher\assets\music.mp3` no launcher como recurso `RCDATA 101` | mesma pasta do `clang-cl` (`llvm-rc.exe`) → `llvm-rc` no PATH; sem `music.mp3` o launcher compila sem áudio embutido |
+| `llvm-rc` (LLVM) | embute `launcher\assets\music.mp3` (`RCDATA 101`) e `launcher\assets\hero.jpg` (`RCDATA 102`) no launcher | mesma pasta do `clang-cl` (`llvm-rc.exe`) → `llvm-rc` no PATH; sem esses arquivos o launcher compila sem o recurso correspondente |
 | headers/libs MSVC | CRT, Windows SDK, libs de importação | `PORT_MSVC\env.bat` → `%LOCALAPPDATA%\AllStarsPort\MSVC\env.bat` → `vswhere` + `VC\Auxiliary\Build\vcvars64.bat` |
 | CMake + Ninja | build do runtime | `cmake`/`ninja` no PATH → `C:\Program Files\CMake\bin` → `C:\mingw64\mingw64\bin` (e `%LOCALAPPDATA%\AllStarsPort\Ninja`) |
 | PowerShell 5.1+ | todos os scripts | — |
@@ -79,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 | `No ppu_recomp.h in ...` no CMake | falta o lift: `scripts\lift.ps1` (ou aponte `-DRECOMP_DIR=`) |
 | `No functions found` no `ppu_lifter` / `ppu_loader` | ELF não tem funções detectáveis (ex.: ELF de teste vazio); com GOW3 verifique se o EBOOT.ELF é o dump real e não um stub |
 | `clang-cl nao encontrado` | instale LLVM ou defina `GOW3_CLANG_CL` / `PORT_LLVM` |
-| `llvm-rc nao encontrado` | use um LLVM completo (o `llvm-rc.exe` vem junto com o `clang-cl`) ou remova `launcher\assets\music.mp3` para compilar sem áudio embutido |
+| `llvm-rc nao encontrado` | use um LLVM completo (o `llvm-rc.exe` vem junto com o `clang-cl`) ou remova `launcher\assets\music.mp3`/`hero.jpg` para compilar sem os recursos embutidos |
 | `Ambiente MSVC ... nao encontrado` | instale VS Build Tools (C++ x64) ou defina `PORT_MSVC` para a pasta com `env.bat` |
 | `cmake`/`ninja nao encontrado` | coloque no PATH ou instale CMake/Ninja |
 | `LNK1104: libcmt.lib` | algum build saiu de `/MD`; use os scripts (o `clang-cl` precisa de `/MD` neste ambiente) |
@@ -91,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 ## Testes
 
 ```powershell
-# Self-test do launcher (headless): 62 verificações
+# Self-test do launcher (headless): 63 verificações
 Start-Process build\launcher\Gow3Launcher.exe -ArgumentList '--self-test',"`"$PWD\work\logs\selftest.txt`"" -Wait -PassThru | Select-Object -ExpandProperty ExitCode
 Get-Content work\logs\selftest.txt -Encoding UTF8
 

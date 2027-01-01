@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "app.h"
 #include "music.h"
+#include "res.h"
 
 #include <cstdio>
 #include <cstring>
@@ -435,6 +436,15 @@ int RunLauncherSelfTest(const std::wstring& report_path)
                 L"music: faixa embutida extraida para arquivo temporario", emb);
         music::Shutdown();
         R.Check(emb.empty() || !util::FileExists(emb), L"music: arquivo temporario removido no Shutdown");
+    }
+
+    // --- embedded hero art -------------------------------------------------------------
+    {
+        const void* data = nullptr;
+        size_t sz = 0;
+        bool ok = res::Find(res::kHeroId, &data, &sz) && sz == res::Size(res::kHeroId) && sz > 100000;
+        bool jpeg = ok && ((const unsigned char*)data)[0] == 0xFF && ((const unsigned char*)data)[1] == 0xD8;
+        R.Check(ok && jpeg, L"res: arte de fundo (hero.jpg) embutida no EXE");
     }
 
     // --- report + cleanup ------------------------------------------------------------

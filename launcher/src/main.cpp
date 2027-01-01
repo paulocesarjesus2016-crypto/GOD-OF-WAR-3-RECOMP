@@ -62,7 +62,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow)
             start_tab = _wtoi(argv[++i]);
         } else if (arg == L"--help" || arg == L"-h" || arg == L"/?") {
             PrintToConsole(
-                L"gow3-recomp launcher 0.2.0\n\n"
+                L"gow3-recomp launcher 0.2.1\n\n"
                 L"Uso: Gow3Launcher.exe [--game <pasta>] [--tab 0..3] [--self-test [relatorio.txt]]\n\n"
                 L"  --game <pasta>   usa a pasta informada como pasta do jogo nesta execucao\n"
                 L"  --tab <0..3>     abre em Jogar(0), Mods/Dublagem(1), Configuracoes(2) ou Graficos(3)\n"
@@ -71,7 +71,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow)
             if (argv) LocalFree(argv);
             return 0;
         } else if (arg == L"--version") {
-            PrintToConsole(L"gow3-recomp launcher 0.2.0 (runtime ps3recomp v0.20.0)\n");
+            PrintToConsole(L"gow3-recomp launcher 0.2.1 (runtime ps3recomp v0.20.0)\n");
             if (argv) LocalFree(argv);
             return 0;
         }
