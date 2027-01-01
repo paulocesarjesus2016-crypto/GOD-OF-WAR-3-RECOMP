@@ -1,0 +1,196 @@
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index 1d3c727..2ac83a5 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -2234,6 +2234,22 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+                 if (kicked) si->idle[wid] = 0;
+                 if (!kicked && (kick_pass || real || (si->pass_no & ((1u << si->idle[wid]) - 1))))
+                     continue;
++
++                /* GOW3: the RsxSync workload (wid 11) of the Big SPURS
++                 * instance (0x70038C80) signals the image-3 worker tasks.
++                 * While those tasks are inside a barrier pass
++                 * (spu_taskset_pass_busy: out of the main wait, or parked on
++                 * the 0x64A500 barrier), a signal would land on a barrier
++                 * wait and release it early. Do not admit the module until
++                 * they are back at the main wait; the ready count is a level
++                 * and repeated posts coalesce. GOW3_W11_HOLD=0 disables. */
++                if (ea == 0x70038C80u && wid == 11u) {
++                    extern int spu_taskset_pass_busy(uint32_t);
++                    static int hold_on = -1;
++                    if (hold_on < 0) { const char* e = getenv("GOW3_W11_HOLD");
++                                       hold_on = (!e || atoi(e)) ? 1 : 0; }
++                    if (hold_on && spu_taskset_pass_busy(0x70041A80u)) continue;
++                }
+                 spu_lockline_lock();
+                 ready = vm_read8(ea + wkl_ready_off(wid));
+                 signal = vm_read16(ea + wkl_signal_off(wid));
+diff --git a/libs/video/cellVideoOut.c b/libs/video/cellVideoOut.c
+index f3274b3..d794b0e 100644
+--- a/libs/video/cellVideoOut.c
++++ b/libs/video/cellVideoOut.c
+@@ -74,6 +74,16 @@ static void get_resolution_wh(u32 resId, u16* w, u16* h)
+  * API implementations
+  * -----------------------------------------------------------------------*/
+ 
++/* GOW3 RECOMP: current guest output resolution (host-endian), so the D3D12
++ * backend can map the guest display surface onto a larger/smaller window. */
++void cellVideoOut_get_current_resolution(unsigned short* w, unsigned short* h)
++{
++    u16 rw = 1280, rh = 720;
++    get_resolution_wh(s_resolution_id, &rw, &rh);
++    if (w) *w = rw;
++    if (h) *h = rh;
++}
++
+ s32 cellVideoOutGetState(u32 videoOut, u32 deviceIndex, CellVideoOutState* state)
+ {
+     printf("[cellVideoOut] GetState(videoOut=%u, deviceIndex=%u)\n",
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 9023815..3f2b335 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -5291,6 +5291,23 @@ static void render_frame(void)
+             D3D12_CPU_DESCRIPTOR_HANDLE cur_dsv = dsv_handle;
+             double _rec0 = perf_on() ? perf_now() : 0.0;
+             int seen_small_vp = 0, captured = 0;
++            /* GOW3 RECOMP: map the guest display surface (cellVideoOut
++             * resolution, e.g. 1280x720) onto the host backbuffer (launcher
++             * window, e.g. 1600x900). Aspect-preserving, centred. Offscreen
++             * targets are untouched. */
++            u32 disp_gw = 1280, disp_gh = 720;
++            { extern void cellVideoOut_get_current_resolution(unsigned short*, unsigned short*);
++              unsigned short gw = 1280, gh = 720;
++              cellVideoOut_get_current_resolution(&gw, &gh);
++              if (gw >= 16 && gh >= 16) { disp_gw = gw; disp_gh = gh; } }
++            float disp_scale = 1.0f, disp_ox = 0.0f, disp_oy = 0.0f;
++            if (disp_gw != s_d3d.width || disp_gh != s_d3d.height) {
++                float scx = (float)s_d3d.width / (float)disp_gw;
++                float scy = (float)s_d3d.height / (float)disp_gh;
++                disp_scale = scx < scy ? scx : scy;
++                disp_ox = ((float)s_d3d.width - (float)disp_gw * disp_scale) * 0.5f;
++                disp_oy = ((float)s_d3d.height - (float)disp_gh * disp_scale) * 0.5f;
++            }
+             for (u32 d = 0; d < s_d3d.draw_count && d < MAX_DRAWS; d++) {
+                 const D3D12DrawRecord* dr = &s_d3d.draws[d];
+                 if (!dr->is_vp) continue;
+@@ -5486,8 +5503,8 @@ static void render_frame(void)
+                 /* Per-draw viewport: the guest rect when sane, else the
+                  * full target. Scissor tracks the same rect. */
+                 {
+-                    float tw = (cur_rt >= 0) ? (float)s_d3d.off_rt[cur_rt].w : (float)s_d3d.width;
+-                    float th = (cur_rt >= 0) ? (float)s_d3d.off_rt[cur_rt].h : (float)s_d3d.height;
++                    float tw = (cur_rt >= 0) ? (float)s_d3d.off_rt[cur_rt].w : (float)disp_gw;
++                    float th = (cur_rt >= 0) ? (float)s_d3d.off_rt[cur_rt].h : (float)disp_gh;
+                     if (cur_nc && cur_z >= 0) {
+                         tw = (float)s_d3d.off_ds[cur_z].w;
+                         th = (float)s_d3d.off_ds[cur_z].h;
+@@ -5501,9 +5518,15 @@ static void render_frame(void)
+                         dvp.Width    = (float)dr->vp_w;
+                         dvp.Height   = (float)dr->vp_h;
+                     }
+-                    D3D12_RECT dsc = {(LONG)dvp.TopLeftX, (LONG)dvp.TopLeftY,
+-                                      (LONG)(dvp.TopLeftX + dvp.Width),
+-                                      (LONG)(dvp.TopLeftY + dvp.Height)};
++                    if (cur_rt < 0 && disp_scale != 1.0f) {
++                        dvp.TopLeftX = disp_ox + dvp.TopLeftX * disp_scale;
++                        dvp.TopLeftY = disp_oy + dvp.TopLeftY * disp_scale;
++                        dvp.Width   *= disp_scale;
++                        dvp.Height  *= disp_scale;
++                    }
++                    D3D12_RECT dsc = {(LONG)(dvp.TopLeftX + 0.5f), (LONG)(dvp.TopLeftY + 0.5f),
++                                      (LONG)(dvp.TopLeftX + dvp.Width + 0.5f),
++                                      (LONG)(dvp.TopLeftY + dvp.Height + 0.5f)};
+                     dvp_x = dvp.TopLeftX; dvp_y = dvp.TopLeftY;
+                     dvp_w = dvp.Width;    dvp_h = dvp.Height;
+                     s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &dvp);
+diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
+index d884d0e..a801510 100644
+--- a/runtime/spu/spu_workload.c
++++ b/runtime/spu/spu_workload.c
+@@ -1183,6 +1183,9 @@ void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);  /* defined
+ #define SPU_PARKED_MAX 64
+ static volatile uint64_t s_parked[SPU_PARKED_MAX];   /* (taskset<<32)|(taskId+1), 0 = free */
+ static volatile uint32_t s_parked_obj[SPU_PARKED_MAX];  /* LS[0x2FD0] wait object, 0 = unknown */
++/* GOW3: last taskset seen parking on each wait object (LFQueue consumer). */
++static volatile uint32_t s_waitobj_ts[32];
++static volatile uint32_t s_waitobj_ea[32];
+ /* Bounds for spu_taskset_line_committed, which runs after every successful
+  * PUTLLC/PUTLLUC on every SPU. Both are hints in the same racy sense as the
+  * table, but err only towards visiting more:
+@@ -1242,6 +1245,30 @@ int spu_taskset_round_busy(uint32_t* taskset_ea, uint32_t* taskId)
+     return busy;
+ }
+ 
++/* GOW3: tasks of `only_ts` (0 = any) that are in the middle of a pass: out
++ * of WAIT_SIGNAL, parked with their signal bit set, or parked on a wait object
++ * other than the main one (wait_obj != 0: the taskset barrier at 0x64A500). A
++ * task parked at its main wait (wait_obj == 0) with no signal pending has
++ * finished its pass. */
++int spu_taskset_pass_busy(uint32_t only_ts)
++{
++    int busy = 0;
++    for (int i = 0; i < SPU_ROUND_MAX; i++) {
++        const uint64_t key = s_round[i];
++        if (!key) continue;
++        const uint32_t ts = (uint32_t)(key >> 32), tid = (uint32_t)key - 1u;
++        if (only_ts && ts != only_ts) continue;
++        int parked = 0;
++        uint32_t pobj = 0;
++        const int hw = __atomic_load_n(&s_parked_hw, __ATOMIC_RELAXED);
++        for (int j = 0; j < hw; j++)
++            if (s_parked[j] == key) { parked = 1; pobj = s_parked_obj[j]; break; }
++        if (parked && pobj == 0 && !spurs_bitset_test(ts + CSTS_SIGNALLED, tid)) continue;
++        busy++;
++    }
++    return busy;
++}
++
+ void spu_taskset_parked_add(uint32_t taskset_ea, uint32_t taskId, uint32_t wait_obj)
+ {
+     uint64_t key = ((uint64_t)taskset_ea << 32) | (uint64_t)(taskId + 1);
+@@ -1258,6 +1285,12 @@ void spu_taskset_parked_add(uint32_t taskset_ea, uint32_t taskId, uint32_t wait_
+             if (!__atomic_compare_exchange_n(&s_parked[i], &expect, key, 0,
+                                              __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) continue;
+             s_parked_obj[i] = wait_obj;
++            if (wait_obj) {
++                for (int w = 0; w < 32; w++) {
++                    if (s_waitobj_ea[w] == wait_obj) { s_waitobj_ts[w] = taskset_ea; break; }
++                    if (!s_waitobj_ea[w]) { s_waitobj_ts[w] = taskset_ea; s_waitobj_ea[w] = wait_obj; break; }
++                }
++            }
+             __atomic_fetch_add(&s_parked_count, 1, __ATOMIC_RELAXED);
+             return;
+         }
+@@ -1353,6 +1386,31 @@ int spu_taskset_signal_parked_obj(uint32_t taskset_ea, uint32_t wait_obj)
+     return n;
+ }
+ 
++/* GOW3: signal every task parked on `wait_obj`, whatever its taskset.
++ * The LFQueue consumer names the queue EA as its wait object; using only the
++ * last created taskset woke the wrong taskset once several existed. Returns
++ * how many tasks were signalled. */
++int spu_taskset_signal_parked_obj_any(uint32_t wait_obj)
++{
++    if (!wait_obj) return 0;
++    int n = 0;
++    for (int i = 0; i < SPU_PARKED_MAX; i++) {
++        uint64_t k = s_parked[i];
++        if (!k || s_parked_obj[i] != wait_obj) continue;
++        spu_taskset_signal_task((uint32_t)(k >> 32), (uint32_t)(k & 0xFFFFFFFFu) - 1u);
++        n++;
++    }
++    return n;
++}
++
++/* GOW3: taskset last seen parking on `wait_obj` (0 = none seen yet). */
++uint32_t spu_taskset_ts_for_wait_obj(uint32_t wait_obj)
++{
++    if (!wait_obj) return 0;
++    for (int w = 0; w < 32; w++) if (s_waitobj_ea[w] == wait_obj) return s_waitobj_ts[w];
++    return 0;
++}
++
+ /* Set or clear a task's bit in the guest `signalled` bitset from a host thread.
+  *
+  * SPU tasks update this same line with GETLLAR/PUTLLC (a task signalling

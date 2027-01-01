@@ -45,6 +45,8 @@ if ($Force -or -not $ready) {
     Write-Ok "SDK ja presente em $sdkRoot"
 }
 
+& (Join-Path $PSScriptRoot 'apply-sdk-patches.ps1')
+
 if (-not $SkipVenv) {
     $venvDir = Join-Path $script:G3Root '.venv'
     $venvPy  = Join-Path $venvDir 'Scripts\python.exe'

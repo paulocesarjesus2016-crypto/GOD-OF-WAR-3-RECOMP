@@ -19,6 +19,7 @@ param(
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Test-Sdk
+& (Join-Path $PSScriptRoot 'apply-sdk-patches.ps1')
 if (-not $BuildDir)  { $BuildDir  = $script:G3RuntimeBuildDir }
 if (-not $RecompDir) { $RecompDir = $script:G3RecompDir }
 if (-not $SpuDir)    { $SpuDir    = $script:G3SpuLiftedDir }
@@ -59,12 +60,28 @@ $spuOn = if ($NoSpu) { 'OFF' } else { 'ON' }
 $clangDir = Split-Path -Parent $clang
 $ninjaDir = Split-Path -Parent $ninja
 
+# FFmpeg LGPL shared (work\ffmpeg, via scripts\fetch-ffmpeg.ps1): headers ->
+# PS3RECOMP_FFMPEG_RUNTIME=ON; DLLs copiadas para o lado do exe no fim.
+$ffInc = ''
+$ffBin = ''
+$ffRoot = Join-Path $script:G3WorkDir 'ffmpeg'
+if (Test-Path $ffRoot) {
+    $hdr = Get-ChildItem -Path $ffRoot -Recurse -Filter 'avcodec.h' -ErrorAction SilentlyContinue |
+           Where-Object { $_.Directory.Name -eq 'libavcodec' } | Select-Object -First 1
+    if ($hdr) {
+        $ffInc = Split-Path -Parent $hdr.Directory.FullName
+        $ffBin = Join-Path (Split-Path -Parent $ffInc) 'bin'
+    }
+}
+if ($ffInc) { $ffOn = 'ON' } else { $ffOn = 'OFF' }
+
 Write-Step "Runtime: $($script:G3Root)\runtime"
 Write-Ok "clang-cl: $clang"
 Write-Ok "MSVC env: $msvcEnv"
 Write-Ok "lift:     $RecompDir"
 Write-Ok "SPU:      $SpuDir (PORT_ENABLE_SPU=$spuOn)"
 Write-Ok "jobs:     $Jobs"
+if ($ffInc) { Write-Ok "FFmpeg:   $ffInc" } else { Write-Ok 'FFmpeg:   ausente (rode scripts\fetch-ffmpeg.ps1 para video real)' }
 
 $quotedCmakeArgs = @(
     "-S `"$($script:G3Root)\runtime`"",
@@ -78,8 +95,11 @@ $quotedCmakeArgs = @(
     "-DRECOMP_DIR=`"$RecompDir`"",
     "-DSPU_DIR=`"$SpuDir`"",
     "-DPORT_ENABLE_SPU=$spuOn",
-    "-DPython3_EXECUTABLE=`"$python`""
-) -join ' '
+    "-DPS3RECOMP_FFMPEG_RUNTIME=$ffOn"
+)
+if ($ffInc) { $quotedCmakeArgs += "-DPS3RECOMP_FFMPEG_INCLUDE_DIR=`"$ffInc`"" }
+$quotedCmakeArgs += "-DPython3_EXECUTABLE=`"$python`""
+$quotedCmakeArgs = $quotedCmakeArgs -join ' '
 
 $cmdLines = @(
     '@echo off',
@@ -102,5 +122,16 @@ $sw.Stop()
 if ($code -ne 0) { Fail "Build do runtime falhou (codigo $code). Log: $log" }
 $exe = Join-Path $BuildDir 'Gow3Recomp.exe'
 if (-not (Test-Path $exe)) { Fail "Ninja terminou mas $exe nao existe." }
+if ($ffBin -and (Test-Path $ffBin)) {
+    $copied = 0
+    foreach ($pat in 'avcodec-*.dll', 'avutil-*.dll', 'swresample-*.dll') {
+        Get-ChildItem -Path $ffBin -Filter $pat -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName -Destination $BuildDir -Force
+            $copied++
+        }
+    }
+    if ($copied -ge 3) { Write-Ok "FFmpeg: $copied DLLs copiadas para $BuildDir" }
+    else { Write-Host 'AVISO: DLLs do FFmpeg nao foram todas encontradas em' $ffBin }
+}
 Write-Host ''
 Write-Ok ("Runtime compilado em {0:mm\:ss}: {1} ({2:N1} MB)" -f $sw.Elapsed, $exe, ((Get-Item $exe).Length / 1MB))

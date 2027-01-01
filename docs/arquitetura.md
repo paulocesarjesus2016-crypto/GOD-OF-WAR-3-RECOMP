@@ -117,7 +117,9 @@ Derivado de `sdk/ps3recomp/templates/project`. O `CMakeLists.txt`:
   `GOW3_ALLOW_SPU_INTERP=1`), garantindo que código SPU não liftado não seja
   interpretado por fallback; o interpretador SPU do SDK segue apenas no micro-passo
   de código gerado em runtime (SMC). HLE e RSX/D3D12 continuam sendo camadas do SDK
-  (`sdk/ps3recomp`, não editado).
+  (`sdk/ps3recomp`, baixado pristino e patchado por `scripts\apply-sdk-patches.ps1`
+  com `scripts\patches\gow3recomp-v0.20.0.patch`: escala da saída no D3D12 + getter
+  de resolução, hold do workload RsxSync wid 11 e helpers de taskset SPU).
 
 O runtime é independente do launcher; `scripts\run.ps1 -Runtime` o executa
 direto no console.

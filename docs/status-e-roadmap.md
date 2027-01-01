@@ -21,7 +21,30 @@ CMake/Ninja em `C:\mingw64\mingw64\bin`, SDK `ps3recomp v0.20.0` (SHA-256
 | Música de fundo (`music.cpp`, embutida) | Faixa `launcher\assets\music.mp3` (14.347.385 bytes, 8 min 39 s) embutida no EXE como `RCDATA 101`. Teste isolado com o recurso do EXE: `EmbeddedPath` extraiu um arquivo com SHA-256 idêntico ao MP3, `Start` retornou 1, MCI reportou `playing` com posição 1447 ms após 1,5 s, `Shutdown` apagou o temporário; com um WAV sintético de 600 ms, `Tick` reiniciou a faixa ao terminar. No launcher com o arquivo externo escondido: botão **MÚSICA** aceso (faixa embutida), alternar desligou/religou e gravou `music=0/1` no `launcher.ini`, e o temporário `%TEMP%\gow3-recomp-bgm-<pid>.mp3` existiu durante a execução e foi removido ao fechar |
 | `scripts\decrypt-eboot.ps1` / `tools\decrypt_self.py` | Não executado com um SELF real (não há EBOOT.BIN de GOW3 nem arquivo de chaves nesta máquina). O script foi apenas verificado por análise estática e parse do PowerShell |
 
-### Validação do lift
+### v0.2.4 — executado com o dump local de God of War III
+
+O dump do jogo (fornecido pelo usuário, fora do repositório) foi liftado e
+executado nesta máquina. O que foi verificado de fato:
+
+| Item | Resultado |
+|---|---|
+| Lift real (`work\lift-state.ini`) | `elf_sha256=fc8e9fae76de774127992689f2336185468ed4fc0ca97e5dafdef11d22fe18ef`, `ppu_chunks=80`, `spu_images=8`, `elapsed_seconds=341`. As 8 imagens SPU de workload foram extraídas/liftadas em `work\spu\lifted` (imagens 1..8) e o PM SPURS do jogo (`gow3_pm_wwsjob`, 195 funções, entry em LS 0xA00) foi registrado como `image 90` em `work\spu\lifted\jobmods_register.c` |
+| Build real do runtime | `clang-cl` + Ninja com `PS3RECOMP_FFMPEG_RUNTIME=ON` (headers em `work\ffmpeg`), 165 alvos; `[ffmpeg] libavcodec 63.37.100 loaded` no boot. Com o SDK pristino + `scripts\patches\gow3recomp-v0.20.0.patch` o build incremental levou 57 s e o binário final tem 118.502.912 bytes |
+| Boot do jogo | `cellGame_init_from_paramsfo` lê `PARAM.SFO` do dump; `cellGcm`/D3D12/`cellVideoOut`/`cellPad`/troféu inicializam; SPURS/PM (image 90) e as imagens 1..8 executam; a LFQueue PPU→SPU do jogo (consumidor na imagem 4) foi destravada pelo override HLE em `runtime\stubs.cpp` (`_cellSpursLFQueueInitialize`/`_cellSpursLFQueuePushBody` + wake do consumidor parked). Execuções de 125–200 s: 0 `EventFlagWait BLOCKED` |
+| Vídeo (v0.2.4) | Sem FFmpeg o `cellVdec` ficava em modo dummy e devolvia quadros pretos; com FFmpeg real a primeira sequência da intro decodificou 330 quadros 1280×720 (`GetPicture #330`, `EndSeq`, `Close`) e uma segunda sequência abriu (`Open`/`StartSeq`). `VDEC_PICLOG` mostra 1280×720 tipo 1, matriz 1 |
+| Escala e cena 3D (v0.2.4) | `CELLMARK_DUMP` (1600×900) antes do patch: conteúdo 1280×720 só no canto superior esquerdo; depois do patch: quadros de vídeo e cartelas preenchem 1600×900 com aspecto preservado (bbox de conteúdo em (0,0)–(1599,899)); após a intro aparecem quadros 3D in-engine (~185–189 draws/quadro, cena da tempestade) em 1600×900 — inspecionados visualmente em BMP→PNG. Observados: 2ª sequência de vídeo (`Open`/`StartSeq`), nova cena 3D (112+ quadros) e um 3º `Open`/`StartSeq` perto de 2920 presents (~190 s) |
+| Progressão observada (log, 200 s) | 0..986 apresenta preto (boot/carregamento); 987 `Open` do 1º vídeo; 993–1004 quadros com 149–424 draws (transição); 1006+ vídeo (9 draws/quadro); 2391 `EndSeq`, 2392 `Close`; 2398–2418 quadros pretos de transição; 2410–2706 2ª sequência de vídeo (7 draws/quadro); 2712–2932 cena 3D in-engine (185–189 draws); 2922 3º `Open`/`StartSeq`; depois quadros de 6–71 draws. Em 200 s foram ~3143 presents; nenhum deadlock |
+| SDK pristino + patch | `apply-sdk-patches.ps1` verificado: `git apply` ida (sobre SDK pristino) produz exatamente o SDK atual e volta ao pristino (`-R --check`); todos os logs TEMP de depuração foram removidos do SDK antes do patch (o patch final toca só 4 arquivos) |
+| `GCM_PARK_GRACE_MS` | Padrão passou a ser 3000 ms definido em `runtime/main.cpp` quando a variável não está no ambiente (execuções de 200 s sem definir a variável no ambiente confirmaram o boot até a cena 3D) |
+| Launcher v0.2.4 | Recompilado sem erros nem warnings (15.675.392 bytes, SHA-256 `b045bcbff5c897326b2d72bfd466aec1ac535bb19bf74365ada0572076bf38ab`); `--self-test`: **108/108** passando |
+
+Ainda **não** verificado com o jogo real: jogabilidade além da intro (menus,
+gameplay, áudio, save), taxa de FPS/frametime e uso de GPU/CPU/VRAM/RAM, e a
+execução pelo fluxo da interface do launcher (o runtime real foi executado
+diretamente; os testes de UI/FPS/cache do launcher continuam usando runtime
+falso).
+
+### Validação do lift (v0.2.3, outro título)
 
 Execução real do `scripts\lift.ps1` com o `EBOOT_1.00_disc.elf` do PlayStation
 All-Stars Battle Royale (13,2 MB, ELF64 BE PPU válido — usado só como cobaia de
@@ -66,11 +89,13 @@ lift sintético do smoke (ver tabela acima).
 | **Sistema (syscalls, libs de firmware)** | HLE do SDK (`ps3recomp_runtime`) | Sim, por definição: não há PRX de firmware para liftar/substituir; syscalls e NIDs de firmware são atendidos por handlers HLE do SDK |
 | **GPU (RSX/GCM)** | Backend D3D12 do SDK traduzindo comandos GCM/RSX | Sim, por definição: não há GPU RSX no PC; shaders NV4097/shader cache/estado RSX são traduzidos para D3D12 pelo SDK |
 
-O `sdk/ps3recomp` é ignorado pelo git e **não é editado** por este projeto. Remover
-HLE/RSX exigiria reimplementar essas camadas ou liftar PRX de firmware (não feito e
-não testável sem o dump). As mudanças da v0.2.3 são no código do projeto
-(`runtime/main.cpp`, launcher): desligam o fallback de interpretador SPU não liftado,
-habilitam o cache persistente de shaders, o aquecimento único e o controle de FPS.
+O `sdk/ps3recomp` é ignorado pelo git, baixado pristino pelo `setup.ps1` e
+recebe apenas o patch versionado `scripts\patches\gow3recomp-v0.20.0.patch` via
+`scripts\apply-sdk-patches.ps1` (chamado por `setup.ps1` e `build-runtime.ps1`):
+escala da saída + getter de resolução, hold do wid 11 e helpers de taskset SPU.
+Os fixes específicos do jogo ficam em `runtime\stubs.cpp` (HLE da LFQueue) e
+`runtime\main.cpp` (`PARAM.SFO`, `GCM_PARK_GRACE_MS`, pré-carga do FFmpeg). Remover
+HLE/RSX exigiria reimplementar essas camadas ou liftar PRX de firmware (não feito).
 
 ### Verificações estáticas
 
@@ -80,6 +105,12 @@ habilitam o cache persistente de shaders, o aquecimento único e o controle de F
   Windows PowerShell 5.1.
 
 ## O que NÃO foi verificado (depende do dump de GOW3)
+
+> **Atualização v0.2.4:** com o dump local, os itens 1–5 desta lista foram
+> executados em parte (ver seção "v0.2.4" acima): lift real, build real, boot,
+> vídeo e cena 3D in-engine até a intro. Continuam **não verificados**: gameplay
+> além da intro, menus, áudio, save, desempenho/FPS real e uso de recursos. A
+> lista abaixo é o registro original da v0.2.3.
 
 1. **Lift real do EBOOT.ELF de God of War III** — tempo, memória, número de
    funções/chunks, avisos do `ppu_lifter`/`ppu_loader`, quantidade de imagens

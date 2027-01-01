@@ -82,6 +82,9 @@ int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
  * a game with no lifted PRX wants. */
 void     ps3_load_prx_modules(void);
 
+/* libs/system/cellGame.c: read TITLE_ID/TITLE/CATEGORY from PARAM.SFO. */
+void     cellGame_init_from_paramsfo(const char* sfo_path);
+
 extern const char* ppu_vfs_root;              /* host dir the PS3 mount points map into */
 void     ps3_host_quit(const char* why);      /* cellSysutil.c: REQUEST_EXITGAME, then exit 0 */
 
@@ -556,6 +559,43 @@ static void port_extension_stop_once(void)
     if (auto stop = port_extension()->stop) stop();
 }
 
+extern "C" uint32_t g_barrier_sync_watch;
+
+#ifdef _WIN32
+/* FFmpeg (LGPL, shared) is loaded at run time by the SDK codec module through
+ * LoadLibraryA("avcodec-<major>.dll"). avcodec also imports avutil and
+ * swresample from its own folder, which a plain LoadLibraryA does not search;
+ * preloading the codec with LOAD_WITH_ALTERED_SEARCH_PATH resolves every
+ * dependency beside it first. Looks at PS3RECOMP_FFMPEG_AVCODEC, then next to
+ * the executable (build\runtime, where build-runtime.ps1 copies the DLLs). */
+static void ffmpeg_preload_one(const char* path)
+{
+    if (path && *path) LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+static void ffmpeg_preload_dir(const char* dir)
+{
+    char pat[1200], full[1400];
+    WIN32_FIND_DATAA fd;
+    snprintf(pat, sizeof pat, "%s\\avcodec-*.dll", dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    snprintf(full, sizeof full, "%s\\%s", dir, fd.cFileName);
+    FindClose(h);
+    ffmpeg_preload_one(full);
+}
+static void ffmpeg_preload(void)
+{
+    const char* codec = getenv("PS3RECOMP_FFMPEG_AVCODEC");
+    if (codec && *codec) { ffmpeg_preload_one(codec); return; }
+    char exe[1024];
+    DWORD n = GetModuleFileNameA(NULL, exe, sizeof exe);
+    if (!n || n >= sizeof exe) return;
+    char* sl = strrchr(exe, '\\');
+    if (sl) *sl = 0;
+    ffmpeg_preload_dir(exe);
+}
+#endif
+
 int main(int argc, char** argv)
 {
     /* God of War III port arguments:
@@ -585,6 +625,7 @@ int main(int argc, char** argv)
      * thing. POSIX timers are already fine-grained. */
     timeBeginPeriod(1);
     setvbuf(stdout, NULL, _IONBF, 0);   /* unbuffered: do not lose prints on a kill */
+    ffmpeg_preload();                   /* verify/load FFmpeg DLLs before the codec opens */
 #endif
 
     g_window_width  = env_u32("GOW3_WIDTH",  DEFAULT_WINDOW_WIDTH,  320, 7680);
@@ -601,6 +642,17 @@ int main(int argc, char** argv)
         _putenv_s("D3D12_VSYNC", "0");
 #else
         setenv("D3D12_VSYNC", "0", 1);
+#endif
+    }
+
+    /* GCM: God of War III needs 3 s of grace before the RSX resyncs past a
+     * parked PPU ring buffer (the SDK default of 50 ms is too short). An
+     * explicit GCM_PARK_GRACE_MS in the environment always wins. */
+    if (!getenv("GCM_PARK_GRACE_MS")) {
+#ifdef _WIN32
+        _putenv_s("GCM_PARK_GRACE_MS", "3000");
+#else
+        setenv("GCM_PARK_GRACE_MS", "3000", 1);
 #endif
     }
 
@@ -642,6 +694,11 @@ int main(int argc, char** argv)
 #endif
     }
 
+    if (getenv("GOW3_ALL_STORES_EXT")) {
+        g_barrier_sync_watch = 0xFF000000u;
+        printf("[boot] GOW3_ALL_STORES_EXT: forced external stores (watch active)\n");
+    }
+
     printf("=== ps3recomp game runner - God of War III ===\n");
     printf("[boot] window %ux%u\n", g_window_width, g_window_height);
     printf("[boot] fps limit: %u (frame clock %.3f ms)\n", g_target_fps, 1000.0 / (double)g_target_fps);
@@ -664,6 +721,28 @@ int main(int argc, char** argv)
 
     derive_vfs_root(elf_arg);
     printf("[boot] VFS root: %s\n", ppu_vfs_root);
+
+    /* Title id / title / category from the game's own PARAM.SFO, before
+     * cellGame is called. Without this cellGame keeps its BLES00000
+     * placeholder and the title looks for region-tagged files (e.g.
+     * INTRO/BOOT0_<id>.GTF, WAD/.../LANGS_<id>.TXT) that do not exist. */
+    {
+        static const char* const kSfoLayouts[] = {
+            "%s/PS3_GAME/PARAM.SFO",   /* vfs root = disc root   */
+            "%s/../PARAM.SFO",         /* vfs root = .../USRDIR  */
+            "%s/PARAM.SFO",            /* vfs root = the game dir */
+        };
+        char sfo[1100];
+        int found = 0;
+        for (size_t i = 0; i < sizeof kSfoLayouts / sizeof kSfoLayouts[0]; i++) {
+            snprintf(sfo, sizeof sfo, kSfoLayouts[i], ppu_vfs_root);
+            FILE* f = fopen(sfo, "rb");
+            if (f) { fclose(f); found = 1; break; }
+        }
+        if (!found)
+            snprintf(sfo, sizeof sfo, "%s/PS3_GAME/PARAM.SFO", ppu_vfs_root);
+        cellGame_init_from_paramsfo(sfo);
+    }
 
     ppu_recomp_register();   /* lifted function table -> address map */
     ps3_load_prx_modules();  /* this game's lifted system PRX, if it has any */

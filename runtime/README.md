@@ -23,7 +23,17 @@ Gow3Recomp.exe <EBOOT.ELF> [vfs-root]
   `GOW3_FPS` (60..240, padrão 60), `GOW3_SHADER_CACHE_DIR` (cache persistente de
   shaders, mapeada para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento
   único; encerra com `[warmup] complete`), `GOW3_ALLOW_SPU_INTERP=1` (reabilita o
-  fallback `SPU_INTERP_UNLIFTED`; por padrão o runtime o desliga).
+  fallback `SPU_INTERP_UNLIFTED`; por padrão o runtime o desliga). O runtime define
+  `GCM_PARK_GRACE_MS=3000` quando não há valor no ambiente. `GOW3_W11_HOLD=0`
+  desliga o hold do workload RsxSync wid 11.
+- O `main.cpp` também inicializa o `cellGame` com o `PARAM.SFO` do dump
+  (`cellGame_init_from_paramsfo`), pré-carrega `avcodec-*.dll` do FFmpeg
+  (`LOAD_WITH_ALTERED_SEARCH_PATH`; DLLs ao lado do exe ou em
+  `PS3RECOMP_FFMPEG_AVCODEC`) e vive em `stubs.cpp` o HLE da LFQueue PPU→SPU do
+  GOW3 (`_cellSpursLFQueueInitialize`/`_cellSpursLFQueuePushBody` + wake do
+  consumidor). O `sdk/ps3recomp` é baixado pristino pelo `setup.ps1` e recebe apenas
+  o patch versionado `scripts\patches\gow3recomp-v0.20.0.patch` via
+  `scripts\apply-sdk-patches.ps1` (aplicado por `setup.ps1`/`build-runtime.ps1`).
 
 ## Pacing, cache e SPU
 

@@ -14,7 +14,7 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 > (`launcher/assets/music.mp3` — créditos em Licenças), incluídas a pedido do autor.
 > Você precisa da sua própria cópia de God of War III (PS3) — disco ou backup legal.
 
-**Releases:** [v0.2.3 — otimização única de shaders/pipelines (cache persistente + aquecimento) e FPS 60–240](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.3) · [v0.2.2 — atualização automática pelo GitHub](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.2) · [v0.2.1](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.1) · [v0.1.0](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
+**Releases:** [v0.2.4 — vídeo real (FFmpeg/cellVdec), escala da saída 1280×720 → janela e cena 3D in-engine renderizando](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.4) · [v0.2.3 — otimização única de shaders/pipelines (cache persistente + aquecimento) e FPS 60–240](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.3) · [v0.2.2 — atualização automática pelo GitHub](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.2) · [v0.2.1](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.1) · [v0.1.0](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
 
 ---
 
@@ -24,13 +24,17 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 |---|---|
 | `scripts/setup.ps1` (SDK + `.venv`) | Verificado nesta máquina: SDK v0.20.0 (SHA-256 conferido), deps Python instaladas |
 | Build do runtime com o template do SDK | Verificado com o lift sintético de `make_smoke_elf.py`: `Gow3Recomp.exe` compilado, D3D12 inicializou na RTX 3060, 3 frames, `[smoke] PASS` |
-| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (v0.2.3, 15.675.392 bytes / 15.308 KB, 12 fontes, com a música (`RCDATA 101`), a arte do Kratos (`RCDATA 102`) e o script de atualização (`RCDATA 103`) embutidos); `launcher\assets\hero.jpg` também é copiada para `build\launcher\assets\` |
+| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (v0.2.4, 15.675.392 bytes / 15.308 KB, 12 fontes, com a música (`RCDATA 101`), a arte do Kratos (`RCDATA 102`) e o script de atualização (`RCDATA 103`) embutidos); `launcher\assets\hero.jpg` também é copiada para `build\launcher\assets\` |
 | Self-test do launcher (`--self-test`) | **108/108** verificações passando (sem interface), incluindo presença, extração e limpeza do áudio embutido, presença da arte embutida e comparação de versões, leitura de `update-state.ini`/`result.ini`, extração do script de atualização embutido, `shaderopt` (cache, estado, marcador de aquecimento, limpeza) e `fps`/`shader_cache`/`shader_opt_seconds` nas configurações |
 | Interface do launcher | 5 seções renderizadas e capturadas em execução real via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), com a arte de fundo do Kratos embutida no EXE (`launcher/assets/hero.jpg` como `RCDATA 102`, usada quando não há arquivo local de override), fallback procedural vetorial e o botão **MÚSICA** na barra de título (trilha de fundo embutida no EXE, em loop via MCI/`winmm`, ligada por padrão). Na v0.2.3 a seção **Gráficos** foi exercitada com cliques Win32 (tiles de FPS gravando `fps=` no `launcher.ini`, tempo de aquecimento ciclando 60→120 s, toggle de cache gravando `shader_cache=0/1`, limpar cache) e com um runtime falso que simulou o aquecimento (gravação de `V_*.bin`/`P_*.bin`, estado `running`→`ok`, falha com código 3 e limpeza). O runtime real não foi executado (sem dump) |
 | Otimização de shaders e FPS 60–240 (v0.2.3) | Launcher: seletor de FPS `{60, 75, 90, 120, 144, 165, 180, 240}` (`GOW3_FPS`), cache persistente em `work\shadercache` (`GOW3_SHADER_CACHE_DIR`, ou `RSX_NO_SHADER_DISK_CACHE=1` com o cache desligado), aquecimento único em `work\shader-opt-state.ini` + `work\logs\shader-optimize.log` (`GOW3_WARMUP_SECONDS`, padrão 60 s, opções 30/60/120/180/300 s), botões **Otimizar agora/Refazer**, **Limpar cache**, **Abrir pasta**. O teste com o runtime falso confirmou as variáveis recebidas, o estado `running`→`ok` com `frames=8640`, 6 binários de cache e o fluxo de erro/limpeza; com o cache desligado o runtime recebeu `RSX_NO_SHADER_DISK_CACHE=1`. Runtime (`runtime/main.cpp`): compila com `clang-cl /c /W3` sem erros nem warnings; o relógio de quadros passou a usar QPC + waitable timer de alta resolução com período fracionário `1e6/fps` µs, `D3D12_VSYNC=0` automático acima de 60 FPS (preservando um `D3D12_VSYNC` explícito), `[boot] fps limit`, `[boot] shader cache`, `[warmup] complete`, e desliga `SPU_INTERP_UNLIFTED` por padrão. **Não testado com o jogo real**: compilação/link do runtime com o lift de GOW3, ganho de fluidez/uso de GPU/CPU/VRAM/RAM e taxa efetiva acima de 60 FPS dependem do dump |
 | Atualizações do launcher | Verificação automática ao iniciar consultou a API do GitHub a partir do EXE standalone (`update-state.ini` gravado com `status=ok`), botão **Verificar agora** repetiu a consulta e o toggle gravou `update_check=0` no `launcher.ini`. Fluxo completo **Verificar → Baixar e atualizar → aplicar → reiniciar** exercitado com um servidor local (API + release simuladas, `GOW3_UPDATE_API`): o download passou pelo SHA-256, o EXE foi trocado (hash do alvo = hash do pacote), o processo antigo saiu e o novo subiu. Na publicação da v0.2.3 o fluxo real foi exercitado: o EXE v0.2.2 baixado da release do GitHub detectou a v0.2.3 (`ATUALIZAÇÃO DISPONÍVEL`), o clique em **Baixar e atualizar** baixou o novo EXE + `SHA256SUMS.txt`, conferiu o SHA-256 (idêntico ao asset publicado `925a3dca…f609ff1a`), gravou `result.ini`/`apply.log` com `status=ok`, o processo antigo saiu e a nova instância v0.2.3 abriu (capturas via `PrintWindow` antes e depois) |
 | `scripts/lift.ps1` | Caminho de erro testado (ELF sem funções) e caminho de sucesso testado com um EBOOT.ELF real de PS3 de outro título (12 funções de entrada → 5068 funções, 1243 chunks, ~1,02 GB, 4 min 26 s, `gen_hle_nids` com 1244 handlers); artefatos apagados depois. O build do runtime com esse lift não foi executado (grande demais); lift/boot de GOW3 não foram executados (sem dump) |
-| Lift + boot de **God of War III** | **Não executado**: não há dump PS3 de GOW3 nesta máquina. Este é o próximo passo para quem tiver o dump |
+| Lift + boot de **God of War III** | **Executado com o dump local do usuário** (não incluído no repositório). Lift real: `work\lift-state.ini` com `elf_sha256=fc8e9fae76de774127992689f2336185468ed4fc0ca97e5dafdef11d22fe18ef`, `ppu_chunks=80`, `spu_images=8`, `elapsed_seconds=341`. Runtime compilado (clang-cl + Ninja, ~165 alvos) e executado: `cellGame_init_from_paramsfo` lê o `PARAM.SFO` do jogo, SPURS/PM (`image 90`, `gow3_pm_wwsjob`) e as 8 imagens SPU de workload (imagens 1..8) rodam, a fila LFQueue PPU→SPU foi destravada em `runtime/stubs.cpp` (HLE `_cellSpursLFQueueInitialize` + `_cellSpursLFQueuePushBody` e wake do consumidor) e o boot chega a `cellVdec`/GS/vídeo/pad/troféu e à intro. Verificado em execuções de até 200 s: 0 esperas `EventFlagWait BLOCKED`, PPU/SPU/RSX sem travar |
+| Vídeo e saída visual (v0.2.4) | **Verificado com o dump local**: o H.264 da intro é decodificado pelo FFmpeg LGPL carregado em runtime (`[ffmpeg] libavcodec 63.37.100 loaded`, `[cellVdec] decoding with libavcodec`) — 330 quadros 1280×720 na primeira sequência (`GetPicture #330`, `EndSeq`, `Close`) e uma segunda sequência (`Open`/`StartSeq`); sem FFmpeg o `cellVdec` cai no modo dummy e devolve quadros pretos. A saída 1280×720 do guest passou a ser escalada (aspecto preservado, centralizada) para a janela do host no backend D3D12; capturas via `CELLMARK_DUMP` (1600×900) mostram a intro em vídeo preenchendo a tela e, depois dela, quadros da cena 3D in-engine (~185–189 draws por quadro, ex.: cena da tempestade) renderizados em 1600×900 |
+| `scripts\apply-sdk-patches.ps1` + `scripts\patches\gow3recomp-v0.20.0.patch` | Aplicado automaticamente por `setup.ps1` e `build-runtime.ps1` sobre o SDK pristino v0.20.0 (4 arquivos): escala display + getter de resolução (`cellVideoOut.c`, `rsx_d3d12_backend.c`), hold do workload RsxSync wid 11 enquanto as tasks do barrier `0x64A500` estão em curso (`cellSpurs.c`) e helpers de taskset SPU (`spu_taskset_pass_busy`, `spu_taskset_signal_parked_obj_any`, `spu_taskset_ts_for_wait_obj` em `spu_workload.c`). Aplicação verificada: `git apply` ida e volta reproduz o SDK pristino byte a byte; o runtime compila e o teste de 200 s acima foi feito só com o SDK pristino + patch (sem instrumentação temporária) |
+| `scripts\fetch-ffmpeg.ps1` + `scripts\build-runtime.ps1` | Baixa o FFmpeg LGPL shared win64 para `work\ffmpeg`; o `build-runtime.ps1` detecta os headers e configura `PS3RECOMP_FFMPEG_RUNTIME=ON` + `PS3RECOMP_FFMPEG_INCLUDE_DIR`, e copia `avcodec-*.dll`, `avutil-*.dll` e `swresample-*.dll` para `build\runtime`; `runtime/main.cpp` pré-carrega o `avcodec-*.dll` com `LOAD_WITH_ALTERED_SEARCH_PATH` antes do boot (resolve as dependências na mesma pasta, inclusive via `PS3RECOMP_FFMPEG_AVCODEC`) |
+| Ainda **não** verificado no jogo real | Gameplay jogável (a transição além da intro foi observada só em log/capturas: segunda sequência de vídeo, cena in-engine e novos `Open`/`StartSeq` de `cellVdec`), menus, áudio, save, desempenho/FPS real (nada medido), uso de GPU/CPU/VRAM/RAM. O runtime real com GOW3 **não foi testado na interface do launcher** (os testes de UI/FPS/cache do launcher usaram runtime falso) |
 
 Detalhes em [`docs/status-e-roadmap.md`](docs/status-e-roadmap.md).
 
@@ -50,19 +54,22 @@ gow3-recomp/
 │  ├─ config.toml     referência das decisões do port (não é lido por ferramenta)
 │  └─ README.md
 ├─ scripts/
-│  ├─ setup.ps1           baixa/verifica o SDK ps3recomp v0.20.0 e cria o .venv
+│  ├─ setup.ps1           baixa/verifica o SDK ps3recomp v0.20.0, aplica os patches do projeto e cria o .venv
+│  ├─ apply-sdk-patches.ps1  aplica scripts/patches/gow3recomp-v0.20.0.patch ao SDK em sdk/ps3recomp
+│  ├─ fetch-ffmpeg.ps1    baixa o FFmpeg LGPL shared (win64) para work/ffmpeg (vídeo real no cellVdec)
 │  ├─ lift.ps1            EBOOT.ELF → work/recomp (C++ PPU) + work/spu (imagens SPU)
-│  ├─ build-runtime.ps1   compila build/runtime/Gow3Recomp.exe (clang-cl + Ninja)
+│  ├─ build-runtime.ps1   compila build/runtime/Gow3Recomp.exe (clang-cl + Ninja), com FFmpeg se presente
 │  ├─ build-launcher.ps1  compila build/launcher/Gow3Launcher.exe
 │  ├─ prepare.ps1         lift (se preciso) + runtime — é o "Preparar tudo" do launcher
 │  ├─ build-all.ps1       pipeline completo: lift + runtime + launcher
 │  ├─ run.ps1             abre o launcher (padrão) ou roda o runtime no console (-Runtime)
 │  ├─ decrypt-eboot.ps1   EBOOT.BIN (SELF) → EBOOT.ELF com o seu arquivo de chaves
 │  ├─ update.ps1          autoatualização do launcher (Check / Download / Apply; embutido no EXE como RCDATA 103)
+│  ├─ patches/            gow3recomp-v0.20.0.patch (fixes versionados aplicados ao SDK pristino)
 │  └─ common.ps1          caminhos e helpers compartilhados
 ├─ tools/
 │  └─ decrypt_self.py     decryptador SELF (MIT, de sp00nznet/twistedmetal); sem chaves embutidas
-├─ sdk/ps3recomp/     SDK ps3recomp v0.20.0 (checkout completo, MIT) — necessário para lift/build
+├─ sdk/ps3recomp/     SDK ps3recomp v0.20.0 (baixado pelo setup e patchado por apply-sdk-patches.ps1; ignorado pelo git)
 ├─ game/              coloque aqui o dump: game/PS3_GAME/USRDIR/EBOOT.ELF
 ├─ work/              gerado: meta/, recomp/, spu/, shadercache/, logs/, lift-state.ini, shader-opt-state.ini
 ├─ build/             gerado: runtime/Gow3Recomp.exe, launcher/Gow3Launcher.exe
@@ -81,12 +88,16 @@ gow3-recomp/
   - Para caminhos diferentes, defina `GOW3_CLANG_CL` (caminho do `clang-cl.exe`), `PORT_LLVM`, `PORT_MSVC`.
 - PowerShell 5.1+ (os scripts são ASCII puro de propósito)
 - GPU com driver D3D12 (o runtime usa o backend D3D12 do ps3recomp no Windows)
+- FFmpeg LGPL shared (opcional, mas sem ele o vídeo da intro fica preto): `powershell -File scripts\fetch-ffmpeg.ps1` baixa os headers e DLLs para `work\ffmpeg`; o build liga o `cellVdec` real e copia as DLLs para `build\runtime`. O FFmpeg é carregado em runtime (não é linkado nem redistribuído no repositório)
 
 ## Início rápido
 
 ```powershell
 # 1) SDK + Python do projeto (uma vez)
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+
+# 1b) FFmpeg LGPL para o vídeo real (uma vez; recomendado)
+powershell -ExecutionPolicy Bypass -File scripts\fetch-ffmpeg.ps1
 
 # 2) Coloque o dump de God of War III (PS3) em game\ :
 #    game\PS3_GAME\USRDIR\EBOOT.ELF            (já decriptado — ex.: extraído pelo RPCS3)
@@ -160,7 +171,9 @@ Gow3Launcher.exe [--game <pasta>] [--tab 0..4] [--self-test [relatorio.txt]] [--
 `build\runtime\Gow3Recomp.exe <EBOOT.ELF> [vfs-root]`
 
 - Sem `vfs-root`: usa `PS3_VFS_ROOT` ou deriva a pasta acima de `PS3_GAME` a partir do caminho do ELF.
-- Variáveis: `GOW3_WIDTH`, `GOW3_HEIGHT` (padrão 1280×720), `PS3_TITLE` (padrão `God of War III`), `GOW3_ELF` (ELF quando não vem por argv), `GOW3_FPS` (60..240, padrão 60), `GOW3_SHADER_CACHE_DIR` (cache persistente; mapeada para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (0..3600; >0 ativa o aquecimento e encerra com `[warmup] complete`), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`, só para diagnóstico), `D3D12_VSYNC` (`0` desliga o vsync; o runtime já define `0` sozinho quando `GOW3_FPS > 60` e a variável não existe).
+- Variáveis: `GOW3_WIDTH`, `GOW3_HEIGHT` (padrão 1280×720), `PS3_TITLE` (padrão `God of War III`), `GOW3_ELF` (ELF quando não vem por argv), `GOW3_FPS` (60..240, padrão 60), `GOW3_SHADER_CACHE_DIR` (cache persistente; mapeada para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (0..3600; >0 ativa o aquecimento e encerra com `[warmup] complete`), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`, só para diagnóstico), `D3D12_VSYNC` (`0` desliga o vsync; o runtime já define `0` sozinho quando `GOW3_FPS > 60` e a variável não existe). O runtime define `GCM_PARK_GRACE_MS=3000` quando a variável não existe (o padrão de 50 ms do SDK é curto demais para o GOW3; um valor explícito no ambiente vence). `GOW3_W11_HOLD=0` desliga o hold do workload RsxSync wid 11 (diagnóstico).
+- FFmpeg: o `cellVdec` do SDK carrega `avcodec-*.dll` em runtime; `runtime/main.cpp` pré-carrega `avcodec-*.dll` de `PS3RECOMP_FFMPEG_AVCODEC` ou da pasta do executável com `LOAD_WITH_ALTERED_SEARCH_PATH`, para as DLLs irmãs (`avutil`, `swresample`) serem encontradas. Sem as DLLs, o `cellVdec` usa o modo dummy (quadros pretos) e o jogo continua sem vídeo.
+- Escala: o guest desenha em 1280×720 (`cellVideoOut` responde resolução 2); o patch do backend D3D12 mapeia a superfície de display 1280×720 para a janela do host (ex.: 1600×900, 1920×1080) preservando o aspecto e centralizando; alvos offscreen não mudam.
 - Log de boot: `[boot] fps limit: <n> (frame clock <ms> ms)`, `[boot] shader cache: <pasta|disabled>`, `[boot] warm-up: <n> s` e, se `SPU_INTERP_UNLIFTED` estava no ambiente, `[boot] SPU: SPU_INTERP_UNLIFTED desativado`.
 - O launcher inicia o runtime com o ambiente montado, sem janela de console, e redireciona stdout/stderr para `work\logs\runtime-<timestamp>.log`.
 - Código-fonte em `runtime/` (o mesmo do template do SDK, com `Gow3Recomp` e defaults de caminho). Ver `runtime/README.md`.
@@ -169,8 +182,8 @@ Gow3Launcher.exe [--game <pasta>] [--tab 0..4] [--self-test [relatorio.txt]] [--
 
 - **PPU**: 100% recompilado estaticamente para C++ (`work\recomp\ppu_recomp_*.cpp`); o SDK v0.20.0 não traz interpretador PPU, e este projeto não adiciona nenhum.
 - **SPU**: o `lift.ps1` (e o launcher, que não passa `-NoSpu`) extrai e lifta as imagens SPU embutidas no EBOOT para C++ (`work\spu\lifted`), compiladas no runtime com `PORT_ENABLE_SPU=ON`. O interpretador SPU do SDK permanece apenas para o micro-passo de código gerado em tempo de execução (SMC, que não pode ser liftado estaticamente); o fallback opt-in `SPU_INTERP_UNLIFTED` (interpretar código SPU não liftado) é forçado a desligado no boot do runtime, salvo `GOW3_ALLOW_SPU_INTERP=1`.
-- **HLE (syscalls/firmware) e RSX/GCM → D3D12**: continuam sendo camadas do SDK (`sdk/ps3recomp`, ignorado pelo git e não modificado): não há PRX de firmware nem GPU RSX física no PC, então os serviços de sistema e os comandos GCM/RSX precisam ser atendidos por HLE/tradução para D3D12. "Remover emulação" aqui significa não usar interpretadores/fallbacks desnecessários no código do jogo, não fingir que HLE/RSX do SDK deixaram de existir.
-- `sdk/` não é editado por este projeto; toda a configuração fica em `runtime/main.cpp`, no launcher e nos scripts.
+- **HLE (syscalls/firmware) e RSX/GCM → D3D12**: continuam sendo camadas do SDK (`sdk/ps3recomp`): não há PRX de firmware nem GPU RSX física no PC, então os serviços de sistema e os comandos GCM/RSX precisam ser atendidos por HLE/tradução para D3D12. "Remover emulação" aqui significa não usar interpretadores/fallbacks desnecessários no código do jogo, não fingir que HLE/RSX do SDK deixaram de existir.
+- **Patches do SDK**: o `sdk/ps3recomp` é baixado pristino pelo `setup.ps1` (ignorado pelo git) e recebe apenas o patch versionado `scripts\patches\gow3recomp-v0.20.0.patch` via `scripts\apply-sdk-patches.ps1` (aplicado por `setup.ps1` e `build-runtime.ps1`): escala da saída + getter de resolução, hold do wid 11 e helpers de taskset SPU. Os fixes específicos do jogo (HLE da LFQueue, `cellGame_init_from_paramsfo`, pré-carga do FFmpeg, `GCM_PARK_GRACE_MS` padrão) ficam em `runtime/main.cpp` e `runtime/stubs.cpp`.
 
 Rodar direto no console:
 
@@ -186,9 +199,11 @@ Todos ficam em `scripts\`; os parâmetros e exemplos estão no cabeçalho de cad
 
 | Script | Para que serve | Parâmetros principais |
 |---|---|---|
-| `setup.ps1` | Baixa e verifica o SDK ps3recomp v0.20.0 (SHA-256 fixo), cria `.venv`, instala deps e testa imports | `-Force`, `-SkipVenv` |
+| `setup.ps1` | Baixa e verifica o SDK ps3recomp v0.20.0 (SHA-256 fixo), aplica os patches do projeto, cria `.venv`, instala deps e testa imports | `-Force`, `-SkipVenv` |
+| `apply-sdk-patches.ps1` | Aplica `scripts\patches\gow3recomp-v0.20.0.patch` ao SDK em `sdk\ps3recomp` (normaliza CRLF→LF, idempotente) | — |
+| `fetch-ffmpeg.ps1` | Baixa o FFmpeg LGPL shared win64 para `work\ffmpeg` (headers em `include\`, DLLs em `bin\`) | `-Force` |
 | `lift.ps1` | `ppu_loader` → `ppu_lifter --chunk-lines N --jobs N` → `gen_hle_nids --all` → (opcional) `extract_spu_images` → `build_spu_workloads --constructor`. Grava `work\lift-state.ini` | `-Elf`, `-GameDir`, `-FunctionsJson`, `-ChunkLines` (padrão 150000), `-Jobs`, `-NoSpu` |
-| `build-runtime.ps1` | CMake + Ninja + clang-cl → `build\runtime\Gow3Recomp.exe`; log em `work\logs\build-runtime.log` | `-BuildDir`, `-RecompDir`, `-SpuDir`, `-Config`, `-Jobs`, `-NoSpu`, `-Clean` |
+| `build-runtime.ps1` | CMake + Ninja + clang-cl → `build\runtime\Gow3Recomp.exe`; aplica o patch do SDK, liga `PS3RECOMP_FFMPEG_RUNTIME=ON` se `work\ffmpeg` tiver headers e copia as DLLs do FFmpeg para `build\runtime`; log em `work\logs\build-runtime.log` | `-BuildDir`, `-RecompDir`, `-SpuDir`, `-Config`, `-Jobs`, `-NoSpu`, `-Clean` |
 | `build-launcher.ps1` | Compila e linka `launcher\src\*.cpp` → `build\launcher\Gow3Launcher.exe` | `-Clean` |
 | `prepare.ps1` | Lift se `work\recomp\ppu_recomp.h` não existe (ou `-Relift`) + `build-runtime.ps1` | `-Elf`, `-Relift`, `-NoSpu`, `-Jobs` |
 | `build-all.ps1` | `prepare.ps1` + `build-launcher.ps1` | `-Elf`, `-Relift`, `-SkipLift`, `-NoSpu`, `-Jobs` |
@@ -240,4 +255,5 @@ Detalhes de toolchain em [`docs/build.md`](docs/build.md).
 - **tools/decrypt_self.py** — MIT, de sp00nznet/twistedmetal (sem chaves embutidas).
 - **launcher/assets/hero.jpg** — ilustração de fundo do launcher (Kratos) fornecida pelo autor do projeto; é arte própria do launcher, não é asset extraído do jogo.
 - **Música de fundo (`launcher/assets/music.mp3`)** — áudio extraído do vídeo *God of War III Walkthrough – The Credits HD* (MahaloVideoGames, `youtu.be/eJZsg6mBUTo`), link fornecido pelo autor do projeto; embutido no `Gow3Launcher.exe` a pedido do autor. Os direitos da faixa e do vídeo continuam sendo dos respectivos titulares.
+- **FFmpeg (LGPL)** — bibliotecas compartilhadas `avcodec`/`avutil`/`swresample` usadas para decodificar o vídeo H.264 do jogo via `cellVdec`; **não** são linkadas nem redistribuídas neste repositório: `scripts\fetch-ffmpeg.ps1` baixa o build LGPL shared win64 de BtbN/FFmpeg-Builds para `work\ffmpeg` e o runtime as carrega em runtime.
 - God of War III é marca e obra da Sony Interactive Entertainment / Santa Monica Studio. Este projeto não distribui nem contém qualquer material do jogo.
