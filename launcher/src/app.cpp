@@ -55,7 +55,7 @@ std::vector<wchar_t> BuildEnvironment(const std::vector<std::pair<std::wstring, 
 
 bool SpawnLogged(const std::wstring& application, std::wstring& cmdline, const std::wstring& cwd,
                  const std::wstring& log_path, const wchar_t* env_block, DWORD flags,
-                 PROCESS_INFORMATION& pi, std::wstring& err)
+                 PROCESS_INFORMATION& pi, std::wstring& err, WORD show_window = SW_HIDE)
 {
     HANDLE hLog = CreateInheritableLog(log_path);
     if (hLog == INVALID_HANDLE_VALUE) {
@@ -66,7 +66,7 @@ bool SpawnLogged(const std::wstring& application, std::wstring& cmdline, const s
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
+    si.wShowWindow = show_window;
     si.hStdOutput = hLog;
     si.hStdError = hLog;
     si.hStdInput = hNul;
@@ -252,8 +252,11 @@ bool AppState::LaunchRuntime(std::wstring& err)
     std::vector<wchar_t> env = BuildEnvironment(overrides);
 
     PROCESS_INFORMATION pi{};
+    // The game creates its own D3D12 window with the runtime's STARTUPINFO
+    // show state: spawn it with SW_SHOWNORMAL so the window appears at once
+    // (SW_HIDE, used for the PowerShell workers, would leave it hidden).
     if (!SpawnLogged(exe, cmd, util::Parent(exe), log, env.data(),
-                     CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, pi, err)) {
+                     CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, pi, err, SW_SHOWNORMAL)) {
         return false;
     }
     CloseHandle(pi.hThread);

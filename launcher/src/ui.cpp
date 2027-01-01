@@ -104,6 +104,8 @@ struct UiState {
     bool tracking = false;
     bool was_active = false;
     bool maximized = false;
+    bool game_minimized = false; // launcher minimized itself to show the game window
+    bool game_focused = false;   // already brought the runtime window to the foreground
     float s = 1.0f;
     int log_max_scroll = 0;     // log viewer (Mods/Dublagem output box)
     Bitmap* hero = nullptr;     // optional user-supplied background art
@@ -179,6 +181,30 @@ UINT GetSystemDpiFallback()
     UINT d = dc ? (UINT)GetDeviceCaps(dc, LOGPIXELSX) : 96;
     if (dc) ReleaseDC(nullptr, dc);
     return d ? d : 96;
+}
+
+struct FindGameWindowCtx { DWORD pid; HWND fallback; HWND match; };
+
+BOOL CALLBACK FindGameWindowProc(HWND h, LPARAM lp)
+{
+    FindGameWindowCtx* c = reinterpret_cast<FindGameWindowCtx*>(lp);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != c->pid) return TRUE;
+    wchar_t cls[64] = {};
+    GetClassNameW(h, cls, 64);
+    if (wcscmp(cls, L"ps3recomp_d3d12") == 0) { c->match = h; return FALSE; }
+    if (!c->fallback && IsWindowVisible(h) && GetWindow(h, GW_OWNER) == nullptr) c->fallback = h;
+    return TRUE;
+}
+
+// Finds the runtime's top-level window (the D3D12 game window) for a PID.
+HWND FindGameWindow(DWORD pid)
+{
+    if (!pid) return nullptr;
+    FindGameWindowCtx c{ pid, nullptr, nullptr };
+    EnumWindows(FindGameWindowProc, reinterpret_cast<LPARAM>(&c));
+    return c.match ? c.match : c.fallback;
 }
 
 std::wstring FindHeroArt(const AppState& a)
@@ -2865,7 +2891,12 @@ void OnAction(HWND hwnd, int id)
             std::wstring err;
             if (!a.LaunchRuntime(err)) { a.ShowToast(err, 6500); break; }
             ui.section = 0;
-            a.ShowToast(L"Runtime iniciado \u2014 o log fica em work\\logs.", 4000);
+            ui.game_minimized = true;
+            ui.game_focused = false;
+            a.ShowToast(L"God of War III iniciado \u2014 feche o jogo para voltar ao launcher.", 5000);
+            // Get out of the way: the game window opens right away (the
+            // runtime creates it during boot, before the frame clock starts).
+            ShowWindow(hwnd, SW_MINIMIZE);
             break;
         }
         case ID_MUSIC: {
@@ -3329,6 +3360,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     a.update_relaunch = false;
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     return 0;
+                }
+                if (ui.game_minimized) {
+                    if (a.RuntimeActive() && !a.optimizing) {
+                        if (!ui.game_focused) {
+                            HWND g = FindGameWindow(a.runtime_pid);
+                            if (g) {
+                                if (!IsWindowVisible(g)) ShowWindow(g, SW_SHOW);
+                                SetForegroundWindow(g);
+                                ui.game_focused = true;
+                            }
+                        }
+                    } else if (!a.RuntimeActive()) {
+                        ui.game_minimized = false;
+                        ui.game_focused = false;
+                        ShowWindow(hwnd, SW_RESTORE);
+                        SetForegroundWindow(hwnd);
+                    }
                 }
                 bool active = a.WorkerActive() || a.RuntimeActive() || a.UpdateBusy() || !a.ActiveToast().empty();
                 if (active || ui.was_active || wasBusy) InvalidateRect(hwnd, nullptr, FALSE);

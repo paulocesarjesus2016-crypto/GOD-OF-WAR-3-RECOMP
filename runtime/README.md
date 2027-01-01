@@ -34,6 +34,10 @@ Gow3Recomp.exe <EBOOT.ELF> [vfs-root]
   consumidor). O `sdk/ps3recomp` é baixado pristino pelo `setup.ps1` e recebe apenas
   o patch versionado `scripts\patches\gow3recomp-v0.20.0.patch` via
   `scripts\apply-sdk-patches.ps1` (aplicado por `setup.ps1`/`build-runtime.ps1`).
+  O patch também força a janela do jogo visível e em primeiro plano em
+  `create_window` (`ShowWindow(hwnd, SW_SHOW)` + `SetForegroundWindow(hwnd)`): a
+  janela `ps3recomp_d3d12` aparece mesmo quando o processo é criado com
+  `SW_HIDE` (o launcher agora usa `SW_SHOWNORMAL`).
 
 ## Pacing, cache e SPU
 

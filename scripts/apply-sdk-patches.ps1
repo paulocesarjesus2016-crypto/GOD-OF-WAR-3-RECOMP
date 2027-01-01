@@ -2,7 +2,8 @@
 # O SDK e baixado pristino por setup.ps1; o patch versionado em
 # scripts\patches\gow3recomp-v0.20.0.patch traz apenas os fixes do runtime:
 #   - escala da saida do guest (1280x720) para a janela do host no backend
-#     D3D12 e getter da resolucao corrente em cellVideoOut
+#     D3D12, getter da resolucao corrente em cellVideoOut e janela do jogo
+#     forcada visivel (ShowWindow/SetForegroundWindow em create_window)
 #   - hold do workload RsxSync (wid 11) enquanto as tasks do barrier 0x64A500
 #     estao em curso (evita liberar o wait do barrier cedo demais)
 #   - helpers de taskset SPU: sinalizar toda task parked no wait object da

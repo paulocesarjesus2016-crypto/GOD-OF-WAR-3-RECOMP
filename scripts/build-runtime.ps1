@@ -48,6 +48,54 @@ $python = Resolve-Python
 if ($Clean -and (Test-Path $BuildDir)) { Remove-Item $BuildDir -Recurse -Force }
 New-Item -ItemType Directory -Force $BuildDir, $script:G3LogsDir | Out-Null
 
+# Um build copiado de outra pasta (ex.: junto do EXE) traz CMakeCache.txt e
+# build.ninja com caminhos absolutos da origem; o CMake recusa reconfigurar ou
+# gera objetos da pasta errada. Se o cache ou o ninja apontam para outra pasta,
+# descarta os arquivos gerados e reconfigura do zero.
+$cacheFile = Join-Path $BuildDir 'CMakeCache.txt'
+$ninjaFile = Join-Path $BuildDir 'build.ninja'
+$srcDir = Join-Path $script:G3Root 'runtime'
+$normPath = {
+    param([string]$p)
+    if (-not $p) { return '' }
+    try { return [IO.Path]::GetFullPath($p).TrimEnd('\', '/') } catch { return '' }
+}
+$wantSrc = & $normPath $srcDir
+$wantBuild = & $normPath $BuildDir
+$staleBuild = $false
+if (Test-Path $cacheFile) {
+    $cachedSrc = ''
+    $cachedBuild = ''
+    foreach ($line in [IO.File]::ReadAllLines($cacheFile)) {
+        if ($line -like 'CMAKE_HOME_DIRECTORY:INTERNAL=*') {
+            $cachedSrc = $line.Substring($line.IndexOf('=') + 1).Trim()
+        } elseif ($line -like 'CMAKE_CACHEFILE_DIR:INTERNAL=*') {
+            $cachedBuild = $line.Substring($line.IndexOf('=') + 1).Trim()
+        }
+    }
+    if ((& $normPath $cachedSrc) -ne $wantSrc) { $staleBuild = $true }
+    if ($cachedBuild -and ((& $normPath $cachedBuild) -ne $wantBuild)) { $staleBuild = $true }
+}
+if (-not $staleBuild -and (Test-Path $ninjaFile)) {
+    foreach ($line in (Get-Content $ninjaFile -TotalCount 40)) {
+        if ($line -like 'cmake_ninja_workdir = *') {
+            $wd = $line.Substring($line.IndexOf('=') + 1).Trim()
+            $wd = $wd.Replace('$ ', ' ').Replace('$:', ':')
+            if ((& $normPath $wd) -ne $wantBuild) { $staleBuild = $true }
+            break
+        }
+    }
+}
+if ($staleBuild) {
+    foreach ($name in 'CMakeCache.txt', 'build.ninja', 'rules.ninja', '.ninja_deps', '.ninja_log') {
+        $f = Join-Path $BuildDir $name
+        if (Test-Path $f) { Remove-Item $f -Force }
+    }
+    $cmakeFiles = Join-Path $BuildDir 'CMakeFiles'
+    if (Test-Path $cmakeFiles) { Remove-Item $cmakeFiles -Recurse -Force }
+    Write-Host '    Build de outra pasta detectado; cache removido e reconfigurando do zero.'
+}
+
 if ($Jobs -le 0) {
     $free = Get-FreeRamGB
     $cores = [Environment]::ProcessorCount
