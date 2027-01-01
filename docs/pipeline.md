@@ -23,7 +23,7 @@ game\PS3_GAME\USRDIR\EBOOT.ELF  (ou -Elf / EBOOT.ELF decriptado)
 [3] gen_hle_nids.py --all --out work\recomp\ppu_hle_nids.cpp
         │  tabela NID -> handler HLE para todas as bibliotecas do runtime
         ▼
-[4] (opcional, padrão) SPU
+[4] (padrão; -NoSpu pula) SPU
         extract_spu_images.py EBOOT.ELF -o work\spu\images
         build_spu_workloads.py --images work\spu\images --lifted work\spu\lifted \
                                --out work\spu\lifted\spu_workloads.c --constructor
@@ -33,6 +33,12 @@ game\PS3_GAME\USRDIR\EBOOT.ELF  (ou -Elf / EBOOT.ELF decriptado)
         ▼
 [5] work\lift-state.ini  (elf, elf_sha256, ppu_chunks, spu_images, chunk_lines, elapsed_seconds, finished_utc)
 ```
+
+O lift de SPU é o caminho padrão (o launcher nunca passa `-NoSpu`): o runtime
+compila as imagens SPU lifted (`PORT_ENABLE_SPU=ON`). Sem elas (`-NoSpu`, só para
+diagnóstico) o runtime não interpreta SPU não liftado — `SPU_INTERP_UNLIFTED` é
+desligado no boot; o interpretador SPU do SDK permanece apenas no micro-passo de
+código gerado em runtime (SMC).
 
 ## O que cada script do projeto faz
 
@@ -79,9 +85,11 @@ formato do `ppu_loader`, útil para lift parcial/rápido), `-ChunkLines` (padrã
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
   -DPS3RECOMP_DIR=sdk\ps3recomp -DRECOMP_DIR=work\recomp -DSPU_DIR=work\spu\lifted`
   seguido de `cmake --build`.
-- `-NoSpu` configura `-DPORT_ENABLE_SPU=OFF`; `-Clean` apaga o build dir antes.
+- `-NoSpu` configura `-DPORT_ENABLE_SPU=OFF` (só para diagnóstico); `-Clean` apaga o build dir antes.
 - `-Jobs` padrão: `clamp(RAM livre GB / 3, 1, 6)` (evita OOM com TUs gigantes).
 - Saída: `build\runtime\Gow3Recomp.exe`; log completo em `work\logs\build-runtime.log`.
+- Nada do build altera `sdk\ps3recomp`: cache de shaders, FPS e aquecimento vivem em
+  `runtime\main.cpp` e no launcher.
 
 ### `scripts\prepare.ps1`
 
@@ -109,7 +117,10 @@ Log em `work\logs\build-launcher.log`.
 - Sem `-Runtime`: abre `build\launcher\Gow3Launcher.exe` se existir.
 - Com `-Runtime`: exige `build\runtime\Gow3Recomp.exe`, recebe `-Elf`,
   `-VfsRoot`, `-Width`, `-Height`, define `GOW3_WIDTH/GOW3_HEIGHT` e executa o
-  runtime no console (log aparece direto no terminal).
+  runtime no console (log aparece direto no terminal). `GOW3_FPS`,
+  `GOW3_WARMUP_SECONDS`, `GOW3_SHADER_CACHE_DIR` e `D3D12_VSYNC` podem ser
+  definidos no ambiente antes de chamar (o launcher passa os três primeiros
+  conforme `launcher.ini`/aba Gráficos).
 
 ### `scripts\decrypt-eboot.ps1`
 
@@ -136,7 +147,9 @@ procura `EBOOT.BIN` em `game\`; sem `-Out`, grava `EBOOT.ELF` ao lado do BIN.
 | `work\spu\images\`, `work\spu\lifted\` | ELFs SPU extraídos e C++ SPU | Sim (refeito no lift) |
 | `work\spu\lifted\spu_workloads.c` | registro das imagens SPU | Sim |
 | `work\lift-state.ini` | hash/estatísticas do último lift | Sim (o launcher passa a não conferir hash) |
-| `work\logs\` | logs de lift/build/runtime/launcher | Sim |
+| `work\logs\` | logs de lift/build/runtime/launcher (`shader-optimize.log` incluído) | Sim |
+| `work\shadercache\` | cache persistente de shaders D3D12 (`V_*.bin`/`P_*.bin`) | Sim (o jogo recompila; o botão **Limpar cache** remove só esses arquivos) |
+| `work\shader-opt-state.ini` | estado da última otimização de shaders (SHA-256 do ELF, duração, quadros, cache) | Sim (o launcher passa a mostrar "NÃO FEITA") |
 | `build\runtime\` | `Gow3Recomp.exe` e objetos CMake | Sim (`-Clean` refaz) |
 | `build\launcher\Gow3Launcher.exe` | launcher compilado | Sim |
 | `build\launcher\launcher.ini` | configurações do usuário | Sim (volta aos padrões) |

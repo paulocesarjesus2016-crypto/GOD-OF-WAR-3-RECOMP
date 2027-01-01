@@ -2,6 +2,7 @@
 #include <string>
 #include "locate.h"
 #include "settings.h"
+#include "shaderopt.h"
 #include "update.h"
 #include "util.h"
 
@@ -36,6 +37,16 @@ struct AppState {
     DWORD runtime_exit_code = 0;
     std::wstring runtime_log;
 
+    // one-time shader/pipeline warm-up + persistent D3D12 shader cache
+    std::wstring shader_cache_dir;   // <root>\work\shadercache
+    std::wstring shader_state_path;  // <root>\work\shader-opt-state.ini
+    std::wstring shader_opt_log;     // <root>\work\logs\shader-optimize.log
+    sopt::State shader_state;        // last recorded warm-up state
+    sopt::CacheStats shader_cache;   // live stats of shader_cache_dir
+    bool optimizing = false;         // runtime_proc is a warm-up run (GOW3_WARMUP_SECONDS)
+    int optimize_seconds = 0;
+    DWORD optimize_last_scan_tick = 0;
+
     // self-update (GitHub releases via the embedded update.ps1)
     std::wstring update_state_path; // <root>\work\update-state.ini
     std::wstring update_out_dir;    // <root>\work\update
@@ -62,6 +73,7 @@ struct AppState {
     void SetElfOverride(const std::wstring& elf);
     void SetKeysPath(const std::wstring& keys);
     void SetResolution(int w, int h);
+    void SetFps(int fps);
 
     bool Preconditions(std::wstring* why = nullptr) const;
     bool CanPlay(std::wstring* why = nullptr) const;
@@ -69,6 +81,13 @@ struct AppState {
     bool StartWorker(WorkerKind kind, std::wstring& err);
     void CancelWorker();
     void Poll();
+
+    // shader/pipeline optimization
+    bool CanShaderOptimize(std::wstring* why = nullptr) const;
+    bool ShaderOptimizeReady() const;
+    bool StartShaderOptimize(std::wstring& err);
+    int  ClearShaderCache(std::wstring& err);   // -1 on error, else removed files
+    void FinishShaderOptimize(DWORD exit_code);
 
     // self-update actions
     bool UpdateBusy() const { return update_phase != UpdatePhase::Idle; }

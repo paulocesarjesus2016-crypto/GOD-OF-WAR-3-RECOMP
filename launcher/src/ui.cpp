@@ -76,6 +76,12 @@ enum {
     ID_UPDATE_INSTALL,
     ID_UPDATE_OPEN_RELEASE,
     ID_UPDATE_TOGGLE_AUTO,
+    ID_SHADER_OPT = 170,
+    ID_SHADER_CLEAR,
+    ID_SHADER_TOGGLE_CACHE,
+    ID_SHADER_OPEN_DIR,
+    ID_SHADER_TIME,
+    ID_FPS_BASE = 180,          // 180..187 (kFpsPresets)
     ID_LOG_BOX = 200,
 };
 
@@ -1695,7 +1701,8 @@ struct Readiness {
 Readiness GetReadiness(const AppState& a)
 {
     Readiness r;
-    if (a.RuntimeActive())        { r.pill = L"EM EXECU\u00c7\u00c3O";      r.head = L"Em execu\u00e7\u00e3o";                r.col = kOk; }
+    if (a.RuntimeActive() && a.optimizing) { r.pill = L"OTIMIZANDO SHADERS\u2026"; r.head = L"Otimizando shaders\u2026"; r.col = kGold; }
+    else if (a.RuntimeActive())   { r.pill = L"EM EXECU\u00c7\u00c3O";      r.head = L"Em execu\u00e7\u00e3o";                r.col = kOk; }
     else if (a.WorkerActive())    { r.pill = L"PREPARANDO\u2026";           r.head = L"Preparando\u2026";                  r.col = kWarn; }
     else if (a.CanPlay(nullptr))  { r.pill = L"PRONTO PARA JOGAR";        r.head = L"Pronto para jogar";                r.col = kOk; }
     else if (a.loc.ok)            { r.pill = L"FALTA PREPARAR";           r.head = L"Jogo localizado \u2014 falta preparar"; r.col = kGold; }
@@ -1849,7 +1856,7 @@ void PaintSidebar(Canvas& c)
 
     // JOGAR
     bool canPlay = a.CanPlay(nullptr);
-    std::wstring playLabel = a.RuntimeActive() ? L"EM EXECU\u00c7\u00c3O" : L"JOGAR";
+    std::wstring playLabel = a.RuntimeActive() ? (a.optimizing ? L"OTIMIZANDO" : L"EM EXECU\u00c7\u00c3O") : L"JOGAR";
     float jy = y + pad;
     c.Button(ID_PLAY, ix, jy, iw, 58.0f, playLabel, BtnStyle::Primary, canPlay, IcoPlay, 15.0f);
 
@@ -2022,7 +2029,12 @@ void PaintHome(Canvas& c)
     bool hasWarning = !a.loc.warning.empty();
     std::wstring sub;
     uint32_t subCol = 0xC3CDD8;
-    if (a.RuntimeActive()) {
+    if (a.RuntimeActive() && a.optimizing) {
+        sub = util::Format(L"Otimizando shaders e pipelines (PID %lu, %lu s / %d s) \u2014 o runtime fecha sozinho ao terminar; log: %s",
+                           (unsigned long)a.runtime_pid, (unsigned long)a.ElapsedSeconds(a.runtime_start_tick),
+                           a.optimize_seconds, util::FileName(a.runtime_log).c_str());
+        subCol = 0xEEDDB0;
+    } else if (a.RuntimeActive()) {
         sub = util::Format(L"Runtime em execu\u00e7\u00e3o (PID %lu, %lu s) \u2014 log: %s", (unsigned long)a.runtime_pid,
                            (unsigned long)a.ElapsedSeconds(a.runtime_start_tick), util::FileName(a.runtime_log).c_str());
     } else if (a.WorkerActive()) {
@@ -2472,6 +2484,12 @@ void PaintConfig(Canvas& c)
 // section 3: GRAFICOS
 // ---------------------------------------------------------------------------
 
+// Frame-rate presets offered in Graficos (the runtime accepts any integer 60..240).
+static const int kFpsPresets[] = { 60, 75, 90, 120, 144, 165, 180, 240 };
+static const int kFpsPresetCount = (int)(sizeof(kFpsPresets) / sizeof(kFpsPresets[0]));
+static const int kDurPresets[] = { 30, 60, 120, 180, 300 };
+static const int kDurPresetCount = (int)(sizeof(kDurPresets) / sizeof(kDurPresets[0]));
+
 void PaintGraphics(Canvas& c)
 {
     AppState& a = c.app;
@@ -2480,25 +2498,24 @@ void PaintGraphics(Canvas& c)
     const float cw = c.LW() - kContentX - kMargin;
     const float bottom = c.LH() - 58.0f;
     float y = PaintPageHeader(c, L"GR\u00c1FICOS", L"Gr\u00e1ficos",
-        L"Resolu\u00e7\u00e3o da superf\u00edcie entregue ao runtime e notas do backend de renderiza\u00e7\u00e3o.");
+        L"Resolu\u00e7\u00e3o, limite de FPS (60\u2013240), cache de shaders D3D12 e notas do backend.");
     const float pad = 20.0f, ix = x0 + pad, iw = cw - 2.0f * pad;
 
-    // resolution card
-    const float c1h = 220.0f;
+    // ---------------------------------------------------------- resolution card
+    const float c1h = 136.0f;
     c.GlassH(x0, y, cw, c1h, 12.0f, 210, 100);
-    c.Tracked(L"RESOLU\u00c7\u00c3O DA JANELA", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y + 16.0f, 14.0f, 0);
-    c.Text(L"Superf\u00edcie entregue ao runtime (GOW3_WIDTH / GOW3_HEIGHT). O jogo usa essa resolu\u00e7\u00e3o como base de apresenta\u00e7\u00e3o.",
-           11.5f, 0, 0xA9B6C4, ix, y + 36.0f, iw, 18.0f, 0, 0, false, true);
+    c.Tracked(L"RESOLU\u00c7\u00c3O DA JANELA", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y + 12.0f, 14.0f, 0);
+    c.Text(L"Superf\u00edcie entregue ao runtime (GOW3_WIDTH / GOW3_HEIGHT).",
+           10.5f, 0, 0xA9B6C4, ix, y + 27.0f, iw - 110.0f, 15.0f, 0, 0, false, true);
+    c.Button(ID_REFRESH, ix + iw - 98.0f, y + 8.0f, 98.0f, 24.0f, L"Atualizar", BtnStyle::Ghost, true, IcoSync, 10.0f);
 
     static const int kRes[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 } };
     static const wchar_t* kTag[] = { L"HD \u00b7 720p", L"HD+ \u00b7 900p", L"Full HD \u00b7 1080p", L"QHD \u00b7 1440p" };
-    const float gap = 10.0f, tileW = (iw - 3.0f * gap) / 4.0f, tileH = 76.0f;
-    const float ty = y + 68.0f;
-    int selIdx = -1;
+    const float gap = 10.0f, tileW = (iw - 3.0f * gap) / 4.0f, tileH = 56.0f;
+    const float ty = y + 46.0f;
     for (int i = 0; i < 4; ++i) {
         float tx = ix + (float)i * (tileW + gap);
         bool on = a.settings.width == kRes[i][0] && a.settings.height == kRes[i][1];
-        if (on) selIdx = i;
         bool hover = ui.hover == ID_RES_BASE + i;
         bool down = hover && ui.press == ID_RES_BASE + i;
         uint32_t fill = on ? (down ? 0x54301C : (hover ? 0x64381F : 0x4C2C1B)) : (down ? 0x161B22 : (hover ? 0x252D37 : 0x1A212A));
@@ -2506,73 +2523,187 @@ void PaintGraphics(Canvas& c)
         BYTE ba = on ? 235 : (hover ? 170 : 34);
         c.RoundFillStroke(tx, ty, tileW, tileH, 10.0f, fill, on ? 232 : 214, border, ba, 1.0f);
         std::wstring lbl = std::to_wstring(kRes[i][0]) + L"\u00d7" + std::to_wstring(kRes[i][1]);
-        c.Text(lbl, 14.5f, 1, on ? 0xFFE2C6 : 0xE9EEF4, tx, ty + 14.0f, tileW, 22.0f, 1, 1, false, false);
-        c.Text(kTag[i], 10.0f, 0, on ? 0xFFB77C : 0x8491A0, tx, ty + 40.0f, tileW, 16.0f, 1, 1, false, false);
+        c.Text(lbl, 13.5f, 1, on ? 0xFFE2C6 : 0xE9EEF4, tx, ty + 8.0f, tileW, 20.0f, 1, 1, false, false);
+        c.Text(kTag[i], 9.5f, 0, on ? 0xFFB77C : 0x8491A0, tx, ty + 30.0f, tileW, 14.0f, 1, 1, false, false);
         if (on) {
-            c.Dot(tx + tileW - 14.0f, ty + 14.0f, 7.0f, kOrange);
-            c.Icon(IcoCheck, tx + 16.0f, ty + tileH - 18.0f, 13.0f, kOrange, 220);
+            c.Dot(tx + tileW - 13.0f, ty + 13.0f, 6.5f, kOrange);
+            c.Icon(IcoCheck, tx + 15.0f, ty + tileH - 16.0f, 12.0f, kOrange, 220);
         }
         c.Reg(ID_RES_BASE + i, tx, ty, tileW, tileH);
     }
-    c.Dot(ix + 5.0f, y + 172.0f, 8.0f, kOk);
+    c.Dot(ix + 4.0f, y + 116.0f, 7.0f, kOk);
     wchar_t mpBuf[32];
     swprintf_s(mpBuf, L"%.1f MP", (double)a.settings.width * (double)a.settings.height / 1000000.0);
     std::wstring sel = L"Selecionada: " + std::to_wstring(a.settings.width) + L"\u00d7" + std::to_wstring(a.settings.height) +
-                       L"  \u00b7  propor\u00e7\u00e3o 16:9  \u00b7  " + mpBuf;
-    c.Text(sel, 11.5f, 1, 0xD6DEE7, ix + 16.0f, y + 160.0f, iw - 16.0f, 24.0f, 0, 1, false, true);
-    c.Text(L"A resolu\u00e7\u00e3o passa a valer na pr\u00f3xima vez que o jogo for iniciado pelo bot\u00e3o JOGAR.", 10.5f, 0, 0x8491A0,
-           ix, y + c1h - 30.0f, iw, 16.0f, 0, 0, false, true);
-    c.Button(ID_REFRESH, ix + iw - 98.0f, y + c1h - 36.0f, 98.0f, 26.0f, L"Atualizar", BtnStyle::Ghost, true, IcoSync, 10.0f);
+                       L"  \u00b7  propor\u00e7\u00e3o 16:9  \u00b7  " + mpBuf +
+                       L"  \u00b7  vale na pr\u00f3xima vez que o jogo for iniciado";
+    c.Text(sel, 10.5f, 1, 0xD6DEE7, ix + 14.0f, y + 108.0f, iw - 14.0f, 18.0f, 0, 1, false, true);
 
-    // notes card
-    float y2 = y + c1h + 12.0f;
-    float c2h = bottom - y2;
-    if (c2h < 96.0f) return;
+    // ---------------------------------------------------------- frame rate card
+    float y2 = y + c1h + 10.0f;
+    const float c2h = 122.0f;
     c.GlassH(x0, y2, cw, c2h, 12.0f, 210, 100);
-    c.Tracked(L"NOTAS DE RENDERIZA\u00c7\u00c3O", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y2 + 16.0f, 14.0f, 0);
-
-    const float rightW = 228.0f;
-    const float leftW = iw - rightW - 22.0f;
-    const wchar_t* bullets[] = {
-        L"O runtime desenha via D3D12 (backend RSX do ps3recomp v0.20.0); a resolu\u00e7\u00e3o acima define GOW3_WIDTH / GOW3_HEIGHT passados ao processo do jogo.",
-        L"Op\u00e7\u00f5es gr\u00e1ficas internas de God of War III (brilho, HUD, c\u00e2mera) ficam no pr\u00f3prio jogo depois do boot.",
-        L"A qualidade efetiva (shaders NV4097, tiling, render targets e p\u00f3s-processamento) depende do estado da portabilidade \u2014 acompanhe docs\\status-e-roadmap.md.",
-        L"Este launcher n\u00e3o altera arquivos do jogo: apenas inicia o runtime Gow3Recomp.exe com o EBOOT.ELF e a pasta VFS selecionados.",
-    };
-    float by = y2 + 46.0f;
-    float maxBy = y2 + c2h - 14.0f;
-    for (const wchar_t* b : bullets) {
-        float h = c.WrapH(b, 11.5f, leftW - 18.0f);
-        if (by + h > maxBy) break;
-        c.Dot(ix + 5.0f, by + 8.0f, 6.0f, kOrange);
-        c.Text(b, 11.5f, 0, 0xC3CDD8, ix + 18.0f, by, leftW - 18.0f, h + 2.0f, 0, 0, true, true);
-        by += h + 12.0f;
+    c.Tracked(L"LIMITE DE QUADROS (FPS)", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y2 + 12.0f, 14.0f, 0);
+    c.Text(util::Format(L"Alvo: %d FPS  \u00b7  GOW3_FPS", a.settings.fps), 10.5f, 1, 0xD6DEE7,
+           ix + iw - 240.0f, y2 + 11.0f, 240.0f, 16.0f, 2, 0, false, true);
+    const float fgap = 8.0f, ftileW = (iw - (kFpsPresetCount - 1) * fgap) / (float)kFpsPresetCount, ftileH = 44.0f;
+    const float fy = y2 + 34.0f;
+    for (int i = 0; i < kFpsPresetCount; ++i) {
+        float tx = ix + (float)i * (ftileW + fgap);
+        bool on = a.settings.fps == kFpsPresets[i];
+        bool hover = ui.hover == ID_FPS_BASE + i;
+        bool down = hover && ui.press == ID_FPS_BASE + i;
+        uint32_t fill = on ? (down ? 0x54301C : (hover ? 0x64381F : 0x4C2C1B)) : (down ? 0x161B22 : (hover ? 0x252D37 : 0x1A212A));
+        uint32_t border = on ? 0xFF9A52 : (hover ? 0x6A7684 : 0xFFFFFF);
+        BYTE ba = on ? 235 : (hover ? 170 : 34);
+        c.RoundFillStroke(tx, fy, ftileW, ftileH, 9.0f, fill, on ? 232 : 214, border, ba, 1.0f);
+        c.Text(std::to_wstring(kFpsPresets[i]), 14.0f, 1, on ? 0xFFE2C6 : 0xE9EEF4, tx, fy + 3.0f, ftileW, 20.0f, 1, 1, false, false);
+        c.Text(L"FPS", 8.5f, 0, on ? 0xFFB77C : 0x8491A0, tx, fy + 23.0f, ftileW, 13.0f, 1, 1, false, false);
+        c.Reg(ID_FPS_BASE + i, tx, fy, ftileW, ftileH);
     }
+    c.Text(L"Acima de 60 FPS o rel\u00f3gio de quadros/vblank acelera (e o VSync do backend \u00e9 desligado). Jogos presos ao vblank podem rodar mais r\u00e1pido; a taxa real depende do hardware e do EBOOT \u2014 n\u00e3o testado sem o dump.",
+           10.0f, 0, 0x8491A0, ix, y2 + 84.0f, iw, 28.0f, 0, 0, true, true);
 
-    // "now" panel
-    float rx = ix + iw - rightW;
-    float ryy = y2 + 44.0f;
-    float rh = std::min(c2h - 60.0f, 190.0f);
-    if (rh >= 90.0f) {
-        c.RoundFillStroke(rx, ryy, rightW, rh, 10.0f, 0x0A0E14, 222, 0xFFFFFF, 24, 1.0f);
-        c.Tracked(L"AGORA", 9.5f, L"Segoe UI", true, 1.6f, 0x8491A0, 255, rx + 16.0f, ryy + 14.0f, 12.0f, 0);
-        struct KV { const wchar_t* k; std::wstring v; uint32_t col; };
-        std::vector<KV> kvs = {
-            { L"Resolu\u00e7\u00e3o", std::to_wstring(a.settings.width) + L"\u00d7" + std::to_wstring(a.settings.height), 0xE9EEF4 },
-            { L"Runtime", a.status.runtime_exe ? L"compilado" : L"n\u00e3o compilado", a.status.runtime_exe ? kOk : 0xE3C27E },
-            { L"Lift", a.status.lift_header ? L"presente" : L"ausente", a.status.lift_header ? kOk : 0xE3C27E },
-            { L"Jogo", a.loc.ok ? L"localizado" : (a.loc.needs_decrypt ? L"SELF" : L"n\u00e3o localizado"), a.loc.ok ? kOk : 0xE3C27E },
-            { L"Backend", L"D3D12 (RSX)", 0xC3CDD8 },
-        };
-        float ky = ryy + 40.0f;
-        for (const KV& kv : kvs) {
-            if (ky + 22.0f > ryy + rh - 8.0f) break;
-            c.Text(kv.k, 11.0f, 1, 0xB9C3CE, rx + 16.0f, ky, 100.0f, 20.0f, 0, 1, false, false);
-            c.Text(kv.v, 11.0f, 1, kv.col, rx + 100.0f, ky, rightW - 116.0f, 20.0f, 2, 1, false, true);
-            ky += 27.0f;
+    // ---------------------------------------------------------- shaders card
+    float y3 = y2 + c2h + 10.0f;
+    const float c3h = 186.0f;
+    c.GlassH(x0, y3, cw, c3h, 12.0f, 210, 100);
+    c.Tracked(L"OTIMIZA\u00c7\u00c3O DE SHADERS E PIPELINES", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y3 + 12.0f, 14.0f, 0);
+
+    const bool running = a.optimizing && a.RuntimeActive();
+    const bool cacheOn = a.settings.shader_cache != 0;
+    const bool ready = a.ShaderOptimizeReady();
+    const bool sameElf = !a.loc.sha256.empty() && util::EqualsNoCase(a.shader_state.elf_sha256, a.loc.sha256);
+    const float rightW = 208.0f;
+    const float bx = ix + iw - rightW;
+    const float leftW = iw - rightW - 22.0f;
+
+    std::wstring pill;
+    uint32_t pillCol = 0x8491A0;
+    if (running) {
+        pill = util::Format(L"AQUECENDO\u2026 %lu s / %d s", (unsigned long)a.ElapsedSeconds(a.runtime_start_tick), a.optimize_seconds);
+        pillCol = kGold;
+    } else if (!cacheOn) {
+        pill = L"CACHE DESLIGADO";
+        pillCol = kWarn;
+    } else if (ready) {
+        pill = L"PRONTA";
+        pillCol = kOk;
+    } else if (a.shader_state.present && a.shader_state.ok && !sameElf) {
+        pill = L"OUTRO ELF (REFA\u00c7A)";
+        pillCol = kWarn;
+    } else if (a.shader_state.present && (a.shader_state.running || !a.shader_state.ok)) {
+        pill = L"INCOMPLETA";
+        pillCol = kWarn;
+    } else {
+        pill = L"N\u00c3O FEITA";
+        pillCol = 0x8491A0;
+    }
+    StatusPill(c, ix, y3 + 32.0f, pill, pillCol);
+
+    std::wstring cacheLine = a.shader_cache.files > 0
+        ? L"Cache em disco: " + sopt::SummaryText(a.shader_cache) + L" em work\\shadercache"
+        : std::wstring(L"Cache em disco: vazio (work\\shadercache)");
+    c.Text(cacheLine, 11.0f, 1, 0xD6DEE7, ix, y3 + 66.0f, leftW, 16.0f, 0, 0, false, true);
+
+    std::wstring line2;
+    uint32_t line2Col = 0xA9B6C4;
+    if (running) {
+        line2 = L"O runtime est\u00e1 em execu\u00e7\u00e3o em modo de aquecimento (GOW3_WARMUP_SECONDS): compila os shaders e cria os pipelines D3D12 vistos em jogo; os bin\u00e1rios de shader (V/P) ficam em work\\shadercache; ele fecha sozinho ao completar o tempo.";
+    } else if (!cacheOn) {
+        line2 = L"O cache persistente est\u00e1 desligado: o runtime recebe RSX_NO_SHADER_DISK_CACHE=1 e recompila shaders a cada in\u00edcio. Ligue o cache para poder otimizar.";
+    } else if (ready) {
+        line2 = util::Format(L"Conclu\u00edda em %s \u00b7 dura\u00e7\u00e3o %d s \u00b7 %d quadros \u00b7 ELF %s. As pr\u00f3ximas execu\u00e7\u00f5es do JOGAR reutilizam o cache.",
+                             a.shader_state.done_utc.c_str(), a.shader_state.elapsed, a.shader_state.frames,
+                             a.loc.sha256.substr(0, 12).c_str());
+    } else if (a.shader_state.present && a.shader_state.ok && !sameElf) {
+        line2 = L"O cache foi gerado para outro ELF. Rode a otimiza\u00e7\u00e3o com o EBOOT atual para aquecer os shaders deste jogo.";
+    } else if (a.shader_state.present && a.shader_state.running) {
+        line2 = L"A \u00faltima otimiza\u00e7\u00e3o foi interrompida antes de terminar (runtime fechado ou queda). Rode de novo para concluir.";
+    } else if (a.shader_state.present && !a.shader_state.ok) {
+        line2 = L"\u00daltima tentativa n\u00e3o concluiu: " +
+                (a.shader_state.error.empty() ? std::wstring(L"erro desconhecido") : a.shader_state.error) +
+                L". Veja work\\logs\\shader-optimize.log e tente de novo.";
+        line2Col = 0xF0B8B0;
+    } else {
+        std::wstring why;
+        if (!a.Preconditions(&why)) {
+            line2 = L"Para otimizar: " + why;
+            line2Col = 0xE3C27E;
+        } else {
+            line2 = L"Rode uma vez antes de jogar: o runtime abre, compila e grava os shaders (V/P) em work\\shadercache e fecha sozinho. Depois o JOGAR reutiliza os bin\u00e1rios (menos engasgos de compila\u00e7\u00e3o de shader).";
         }
     }
-    (void)selIdx;
+    c.Text(line2, 10.5f, 0, line2Col, ix, y3 + 86.0f, leftW, 48.0f, 0, 0, true, true);
+
+    c.Text(L"Tempo de aquecimento", 10.5f, 0, 0xA9B6C4, ix, y3 + 141.0f, 120.0f, 30.0f, 0, 1, false, true);
+    c.Button(ID_SHADER_TIME, ix + 124.0f, y3 + 140.0f, 78.0f, 30.0f, util::Format(L"%d s", a.settings.shader_opt_seconds),
+             BtnStyle::Secondary, !running, IcoNone, 10.5f);
+    c.Text(L"Cache persistente", 10.5f, 0, 0xA9B6C4, ix + 232.0f, y3 + 141.0f, 122.0f, 30.0f, 0, 1, false, true);
+    c.Button(ID_SHADER_TOGGLE_CACHE, ix + leftW - 136.0f, y3 + 140.0f, 136.0f, 30.0f, cacheOn ? L"LIGADO" : L"DESLIGADO",
+             cacheOn ? BtnStyle::OptionOn : BtnStyle::OptionOff, !running, cacheOn ? IcoCheck : IcoNone, 10.5f);
+
+    std::wstring optLabel;
+    BtnStyle optStyle = BtnStyle::Primary;
+    bool optEnabled = true;
+    if (running) {
+        optLabel = util::Format(L"Aquecendo\u2026 %lu s / %d s", (unsigned long)a.ElapsedSeconds(a.runtime_start_tick), a.optimize_seconds);
+        optStyle = BtnStyle::Secondary;
+        optEnabled = false;
+    } else if (ready) {
+        optLabel = L"Refazer otimiza\u00e7\u00e3o";
+        optStyle = BtnStyle::Secondary;
+        optEnabled = a.CanShaderOptimize(nullptr);
+    } else {
+        optLabel = L"Otimizar agora";
+        optEnabled = a.CanShaderOptimize(nullptr);
+    }
+    c.Button(ID_SHADER_OPT, bx, y3 + 32.0f, rightW, 36.0f, optLabel, optStyle, optEnabled, IcoSync, 11.5f);
+    const bool hasCache = a.shader_cache.files > 0 || a.shader_state.present;
+    c.Button(ID_SHADER_CLEAR, bx, y3 + 78.0f, 100.0f, 32.0f, L"Limpar cache", BtnStyle::Ghost,
+             !a.RuntimeActive() && !a.WorkerActive() && hasCache, IcoNone, 10.0f);
+    c.Button(ID_SHADER_OPEN_DIR, bx + 106.0f, y3 + 78.0f, 102.0f, 32.0f, L"Abrir pasta", BtnStyle::Ghost, true, IcoFolder, 10.0f);
+
+    // ---------------------------------------------------------- notes card
+    float y4 = y3 + c3h + 10.0f;
+    float c4h = bottom - y4;
+    if (c4h < 70.0f) return;
+    c.GlassH(x0, y4, cw, c4h, 12.0f, 210, 100);
+    const float panelW = 210.0f;
+    const float notesW = iw - panelW - 20.0f;
+    c.Tracked(L"NOTAS DE RENDERIZA\u00c7\u00c3O", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y4 + 10.0f, 13.0f, 0);
+    const wchar_t* bullets[] = {
+        L"D3D12/RSX e HLE v\u00eam do SDK ps3recomp v0.20.0; o launcher orquestra cache, aquecimento e FPS.",
+        L"Op\u00e7\u00f5es internas de God of War III (brilho, HUD, c\u00e2mera) ficam no pr\u00f3prio jogo depois do boot.",
+        L"Resolu\u00e7\u00e3o e FPS passam a valer na pr\u00f3xima vez que o jogo for iniciado pelo bot\u00e3o JOGAR.",
+    };
+    float by = y4 + 30.0f;
+    for (const wchar_t* b : bullets) {
+        if (by + 14.0f > y4 + c4h - 4.0f) break;
+        c.Dot(ix + 4.0f, by + 7.0f, 5.0f, kOrange);
+        c.Text(b, 10.5f, 0, 0xC3CDD8, ix + 14.0f, by, notesW, 15.0f, 0, 0, false, true);
+        by += 16.0f;
+    }
+
+    const float rx = ix + iw - panelW;
+    const float ph = c4h - 14.0f;
+    c.RoundFillStroke(rx, y4 + 7.0f, panelW, ph, 9.0f, 0x0A0E14, 222, 0xFFFFFF, 24, 1.0f);
+    struct KV { const wchar_t* k; std::wstring v; uint32_t col; };
+    std::vector<KV> kvs = {
+        { L"Runtime", a.status.runtime_exe ? L"compilado" : L"n\u00e3o compilado", a.status.runtime_exe ? kOk : 0xE3C27E },
+        { L"Lift", a.status.lift_header ? L"presente" : L"ausente", a.status.lift_header ? kOk : 0xE3C27E },
+        { L"Jogo", a.loc.ok ? L"localizado" : (a.loc.needs_decrypt ? L"SELF" : L"n\u00e3o localizado"), a.loc.ok ? kOk : 0xE3C27E },
+        { L"SPU", a.status.lift.spu_images > 0 ? std::to_wstring(a.status.lift.spu_images) + L" imagem(ns) lifted" : L"sem imagens lifted",
+          a.status.lift.spu_images > 0 ? kOk : 0xE3C27E },
+    };
+    float ky = y4 + 13.0f;
+    const float step = std::min(16.0f, (ph - 10.0f) / 4.0f);
+    for (const KV& kv : kvs) {
+        if (ky + 13.0f > y4 + 7.0f + ph - 2.0f) break;
+        c.Text(kv.k, 10.0f, 1, 0xB9C3CE, rx + 10.0f, ky, 48.0f, 14.0f, 0, 1, false, false);
+        c.Text(kv.v, 10.0f, 1, kv.col, rx + 58.0f, ky, panelW - 68.0f, 14.0f, 2, 1, false, true);
+        ky += step;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2720,6 +2851,12 @@ void OnAction(HWND hwnd, int id)
         int i = id - ID_RES_BASE;
         a.SetResolution(kRes[i][0], kRes[i][1]);
         a.ShowToast(util::Format(L"Resolu\u00e7\u00e3o: %d\u00d7%d", kRes[i][0], kRes[i][1]), 2200);
+        return;
+    }
+    if (id >= ID_FPS_BASE && id < ID_FPS_BASE + kFpsPresetCount) {
+        int i = id - ID_FPS_BASE;
+        a.SetFps(kFpsPresets[i]);
+        a.ShowToast(util::Format(L"Limite de quadros: %d FPS \u2014 vale na pr\u00f3xima vez que o jogo for iniciado.", kFpsPresets[i]), 3200);
         return;
     }
 
@@ -2879,6 +3016,47 @@ void OnAction(HWND hwnd, int id)
                             : L"Verifica\u00e7\u00e3o de atualiza\u00e7\u00f5es ao iniciar desligada.",
                         3200);
             break;
+        case ID_SHADER_OPT: {
+            if (a.optimizing && a.RuntimeActive()) {
+                a.ShowToast(L"Otimiza\u00e7\u00e3o em andamento \u2014 aguarde o runtime concluir.", 3200);
+                break;
+            }
+            std::wstring err;
+            if (!a.StartShaderOptimize(err)) { a.ShowToast(err, 7000); break; }
+            a.ShowToast(L"Otimiza\u00e7\u00e3o iniciada: o runtime compila os shaders e fecha sozinho ao final.", 6000);
+            break;
+        }
+        case ID_SHADER_CLEAR: {
+            std::wstring err;
+            int n = a.ClearShaderCache(err);
+            if (n < 0) a.ShowToast(err, 7000);
+            else a.ShowToast(util::Format(L"Cache de shaders limpo (%d arquivo(s) removido(s)).", n), 4000);
+            break;
+        }
+        case ID_SHADER_TOGGLE_CACHE:
+            if (a.optimizing && a.RuntimeActive()) break;
+            a.settings.shader_cache = a.settings.shader_cache ? 0 : 1;
+            a.SaveSettingsFile();
+            a.ShowToast(a.settings.shader_cache
+                            ? L"Cache persistente de shaders ligado (work\\shadercache)."
+                            : L"Cache persistente de shaders desligado.",
+                        3600);
+            break;
+        case ID_SHADER_OPEN_DIR:
+            util::EnsureDir(a.shader_cache_dir);
+            OpenFolder(hwnd, a.shader_cache_dir);
+            break;
+        case ID_SHADER_TIME: {
+            int cur = a.settings.shader_opt_seconds;
+            int next = kDurPresets[0];
+            for (int i = 0; i < kDurPresetCount; ++i) {
+                if (kDurPresets[i] > cur) { next = kDurPresets[i]; break; }
+            }
+            a.settings.shader_opt_seconds = next;
+            a.SaveSettingsFile();
+            a.ShowToast(util::Format(L"Tempo de aquecimento: %d s (GOW3_WARMUP_SECONDS).", next), 3000);
+            break;
+        }
         default:
             break;
     }

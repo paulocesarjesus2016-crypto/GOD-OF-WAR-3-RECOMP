@@ -17,7 +17,7 @@ Variáveis de ambiente opcionais:
 - `GOW3_CLANG_CL` — caminho completo do `clang-cl.exe`
 - `PORT_LLVM` — pasta raiz de um LLVM portátil (espera `bin\clang-cl.exe`)
 - `PORT_MSVC` — pasta com `env.bat` que configura o ambiente MSVC
-- (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `PS3_TITLE`, `PS3_VFS_ROOT`, `GOW3_ELF`
+- (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `GOW3_FPS` (60..240, padrão 60), `PS3_TITLE`, `PS3_VFS_ROOT`, `GOW3_ELF`, `GOW3_SHADER_CACHE_DIR` (cache persistente; o runtime mapeia para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento único; 0..3600), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`; por padrão é desligado), `D3D12_VSYNC=0` (o runtime já define sozinho quando `GOW3_FPS > 60` e a variável não existe), `RSX_NO_SHADER_DISK_CACHE=1` (desliga o cache em disco)
 - `GOW3_UPDATE_API` — sobrescreve a URL da API usada por `update.ps1 -Check` (testes/espelhos; padrão: `https://api.github.com/repos/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/latest`)
 
 ## Por que `/MD`
@@ -44,6 +44,8 @@ powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -NoSpu
 # 3. Runtime
 powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1
 powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -Clean -Jobs 2
+# -NoSpu existe só para diagnóstico: sem as imagens SPU lifted o runtime não
+# interpreta SPU não liftado (SPU_INTERP_UNLIFTED fica desligado por padrão)
 
 # 4. Launcher
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
@@ -68,10 +70,15 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 | `work\logs\build-runtime.cmd` | script `.cmd` gerado (chamada do `env.bat` + `cmake`) |
 | `work\logs\build-launcher.log`, `build-launcher.cmd` | idem para o launcher |
 | `work\logs\launcher-*.log` | saída dos workers disparados pelo launcher |
-| `work\logs\runtime-<timestamp>.log` | stdout/stderr do runtime iniciado pelo launcher |
+| `work\logs\runtime-<timestamp>.log` | stdout/stderr do runtime iniciado pelo launcher (JOGAR) |
+| `work\logs\shader-optimize.log` | stdout/stderr do runtime em modo de aquecimento (Otimizar agora/Refazer) |
+| `work\shadercache\` | cache persistente de shaders D3D12 (`V_<hash>_<len>.bin`, `P_<hash>_<len>.bin`); PSOs ficam só em memória |
+| `work\shader-opt-state.ini` | estado da última otimização (`status`, ELF SHA-256, duração, quadros, contagem/tamanho do cache, erro) |
 | `work\logs\launcher-update.log` | saída da última execução de `scripts\update.ps1` (Check / Download / Apply) |
 | `work\update-state.ini`, `work\update\` | estado da última verificação de atualização e pacote baixado (`result.ini`, `apply.log`, `Gow3Launcher.exe`) |
-| `build\launcher\launcher.ini` | configurações do launcher (inclui `update_check=0/1`) |
+| `build\launcher\launcher.ini` | configurações do launcher (`width`/`height`, `fps`, `shader_cache`, `shader_opt_seconds`, `update_check=0/1`, `music`...) |
+
+O cache de shaders e o estado em `work\` são gerados pelo launcher/runtime e podem ser apagados a qualquer momento (o botão **Limpar cache** da aba Gráficos remove só os `V_*`/`P_*.bin` e o `shader-opt-state.ini`).
 
 ## Diagnóstico rápido
 
@@ -93,11 +100,15 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 | Verificação de atualização falha (`rate limit`, sem rede) | a API pública do GitHub limita 60 consultas/hora por IP; aguarde ou desligue `update_check` em **Atualizações**; erro fica em `work\update-state.ini` |
 | `Baixar e atualizar` falha no SHA-256 | o download foi corrompido ou o asset não corresponde ao `SHA256SUMS.txt`; tente de novo ou baixe manualmente pela página de releases (botão **Abrir release no navegador**) |
 | Atualização aplicada mas o launcher não reiniciou | veja `work\update\apply.log`; o script espera o processo antigo fechar (até 30 s) antes de trocar o EXE |
+| Otimização de shaders termina como "INCOMPLETA" | veja `work\logs\shader-optimize.log` (o runtime precisa abrir o jogo, inicializar o D3D12 e só então fecha ao completar `GOW3_WARMUP_SECONDS`); o marcador esperado é `[warmup] complete seconds=.. frames=..`; se o EBOOT mudou, refaça a otimização |
+| Cache de shaders não parece ser usado | confira `[boot] shader cache: <pasta>` no log do runtime e se `shader_cache=1` no `launcher.ini` (com cache desligado o launcher passa `RSX_NO_SHADER_DISK_CACHE=1`); o cache é vinculado ao SHA-256 do EBOOT.ELF |
+| FPS acima de 60 não é atingido / jogo acelerado | acima de 60 o runtime usa `D3D12_VSYNC=0` e acelera o relógio de quadros/vblank do GCM; a taxa real depende do hardware e jogos presos ao vblank podem rodar mais rápido. Teste 60 FPS para comparar; um `D3D12_VSYNC` definido no ambiente sempre tem prioridade |
+| SPU não liftado não roda (halt/erro de branch SPU) | o runtime desliga `SPU_INTERP_UNLIFTED` por padrão para não interpretar SPU não liftado; refaça o lift sem `-NoSpu` (padrão) ou use `GOW3_ALLOW_SPU_INTERP=1` apenas para diagnóstico |
 
 ## Testes
 
 ```powershell
-# Self-test do launcher (headless): 78 verificações
+# Self-test do launcher (headless): 108 verificações
 Start-Process build\launcher\Gow3Launcher.exe -ArgumentList '--self-test',"`"$PWD\work\logs\selftest.txt`"" -Wait -PassThru | Select-Object -ExpandProperty ExitCode
 Get-Content work\logs\selftest.txt -Encoding UTF8
 

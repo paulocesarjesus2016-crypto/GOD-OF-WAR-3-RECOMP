@@ -111,6 +111,9 @@ bool AppState::Init(std::wstring& err)
     update_out_dir = util::Join(work, L"update");
     update_log = util::Join(logs_dir, L"launcher-update.log");
     if (util::FileExists(update_state_path)) update_info = upd::LoadInfo(update_state_path);
+    shader_cache_dir = sopt::CacheDir(root);
+    shader_state_path = sopt::StatePath(root);
+    shader_opt_log = util::Join(logs_dir, L"shader-optimize.log");
     settings = LoadSettings(ini_path, root);
     Refresh();
     return true;
@@ -139,6 +142,8 @@ void AppState::Refresh()
     LocateGame(input, l);
     loc = l;
     status = QueryRuntimeStatus(root, loc.ok ? loc.sha256 : L"");
+    shader_cache = sopt::ScanCache(shader_cache_dir);
+    shader_state = util::FileExists(shader_state_path) ? sopt::LoadState(shader_state_path) : sopt::State{};
 }
 
 void AppState::SetGameDir(const std::wstring& dir)
@@ -177,6 +182,13 @@ void AppState::SetResolution(int w, int h)
     if (w < 320 || w > 7680 || h < 240 || h > 4320) return;
     settings.width = w;
     settings.height = h;
+    SaveSettingsFile();
+}
+
+void AppState::SetFps(int fps)
+{
+    if (fps < 60 || fps > 240) return;
+    settings.fps = fps;
     SaveSettingsFile();
 }
 
@@ -225,10 +237,18 @@ bool AppState::LaunchRuntime(std::wstring& err)
     std::vector<std::pair<std::wstring, std::wstring>> overrides = {
         { L"GOW3_WIDTH", std::to_wstring(settings.width) },
         { L"GOW3_HEIGHT", std::to_wstring(settings.height) },
+        { L"GOW3_FPS", std::to_wstring(settings.fps) },
         { L"PS3_TITLE", L"God of War III" },
         { L"PS3_VFS_ROOT", loc.vfs_root },
         { L"GOW3_ELF", loc.elf_path },
     };
+    if (settings.shader_cache != 0) {
+        sopt::EnsureCacheDir(shader_cache_dir);
+        overrides.push_back({ L"GOW3_SHADER_CACHE_DIR", shader_cache_dir });
+    } else {
+        overrides.push_back({ L"RSX_NO_SHADER_DISK_CACHE", L"1" });
+        overrides.push_back({ L"GOW3_SHADER_CACHE_DIR", L"" });
+    }
     std::vector<wchar_t> env = BuildEnvironment(overrides);
 
     PROCESS_INFORMATION pi{};
@@ -247,6 +267,149 @@ bool AppState::LaunchRuntime(std::wstring& err)
     settings.last_play_utc = util::UnixNow();
     SaveSettingsFile();
     return true;
+}
+
+bool AppState::CanShaderOptimize(std::wstring* why) const
+{
+    std::wstring w;
+    if (!Preconditions(&w)) {
+    } else if (WorkerActive()) {
+        w = L"Aguarde a preparação terminar (ou cancele).";
+    } else if (RuntimeActive()) {
+        w = optimizing ? L"Otimização em andamento — aguarde terminar."
+                       : L"Feche o jogo antes de otimizar os shaders.";
+    } else if (UpdateBusy()) {
+        w = L"Aguarde a atualização do launcher terminar.";
+    } else if (settings.shader_cache == 0) {
+        w = L"Ative o cache de shaders (CACHE LIGADO) para otimizar.";
+    }
+    if (why) *why = w;
+    return w.empty();
+}
+
+bool AppState::ShaderOptimizeReady() const
+{
+    return shader_state.ReadyFor(loc.sha256);
+}
+
+bool AppState::StartShaderOptimize(std::wstring& err)
+{
+    err.clear();
+    std::wstring why;
+    if (!CanShaderOptimize(&why)) { err = why; return false; }
+    if (!sopt::EnsureCacheDir(shader_cache_dir)) {
+        err = L"Não foi possível criar work\\shadercache.";
+        return false;
+    }
+    int seconds = settings.shader_opt_seconds;
+    if (seconds < sopt::kMinWarmupSeconds || seconds > sopt::kMaxWarmupSeconds)
+        seconds = sopt::kDefaultWarmupSeconds;
+
+    std::wstring exe = RuntimeExePath();
+    std::wstring cmd = util::QuoteArg(exe) + L" " + util::QuoteArg(loc.elf_path) + L" " + util::QuoteArg(loc.vfs_root);
+    sopt::CacheStats before = sopt::ScanCache(shader_cache_dir);
+
+    std::vector<std::pair<std::wstring, std::wstring>> overrides = {
+        { L"GOW3_WIDTH", std::to_wstring(settings.width) },
+        { L"GOW3_HEIGHT", std::to_wstring(settings.height) },
+        { L"GOW3_FPS", std::to_wstring(settings.fps) },
+        { L"PS3_TITLE", L"God of War III (otimizando shaders)" },
+        { L"PS3_VFS_ROOT", loc.vfs_root },
+        { L"GOW3_ELF", loc.elf_path },
+        { L"GOW3_SHADER_CACHE_DIR", shader_cache_dir },
+        { L"GOW3_WARMUP_SECONDS", std::to_wstring(seconds) },
+    };
+    std::vector<wchar_t> env = BuildEnvironment(overrides);
+
+    PROCESS_INFORMATION pi{};
+    if (!SpawnLogged(exe, cmd, util::Parent(exe), shader_opt_log, env.data(),
+                     CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, pi, err)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    runtime_proc = pi.hProcess;
+    runtime_pid = pi.dwProcessId;
+    runtime_start_tick = util::TickNow();
+    runtime_exit_code = 0;
+    runtime_log = shader_opt_log;
+    log_scroll = 0;
+    optimizing = true;
+    optimize_seconds = seconds;
+    optimize_last_scan_tick = runtime_start_tick;
+    shader_cache = before;
+
+    sopt::State st;
+    st.present = true;
+    st.status = L"running";
+    st.running = true;
+    st.started_utc = util::TimestampUtcIso();
+    st.elf_sha256 = loc.sha256;
+    st.elf_path = loc.elf_path;
+    st.seconds = seconds;
+    st.cache = before;
+    sopt::SaveState(shader_state_path, st);
+    shader_state = st;
+    return true;
+}
+
+int AppState::ClearShaderCache(std::wstring& err)
+{
+    err.clear();
+    if (RuntimeActive()) {
+        err = L"Feche o jogo (ou aguarde a otimização terminar) antes de limpar o cache.";
+        return -1;
+    }
+    int removed = sopt::ClearCache(shader_cache_dir);
+    if (!sopt::DeleteState(shader_state_path)) {
+        err = L"Não foi possível apagar work\\shader-opt-state.ini.";
+        return -1;
+    }
+    shader_state = sopt::State{};
+    shader_cache = sopt::ScanCache(shader_cache_dir);
+    return removed;
+}
+
+void AppState::FinishShaderOptimize(DWORD exit_code)
+{
+    optimizing = false;
+    int elapsed = (int)ElapsedSeconds(runtime_start_tick);
+    int marker_seconds = 0, frames = 0;
+    bool marker = sopt::ParseWarmupComplete(shader_opt_log, marker_seconds, frames);
+    sopt::CacheStats cs = sopt::ScanCache(shader_cache_dir);
+
+    sopt::State st;
+    st.present = true;
+    st.ok = marker && exit_code == 0;
+    st.status = st.ok ? L"ok" : L"error";
+    st.running = false;
+    st.started_utc = shader_state.started_utc;
+    st.done_utc = util::TimestampUtcIso();
+    st.elf_sha256 = loc.sha256;
+    st.elf_path = loc.elf_path;
+    st.seconds = optimize_seconds;
+    st.elapsed = elapsed;
+    st.frames = frames;
+    st.cache = cs;
+    if (!st.ok) {
+        if (!marker)
+            st.error = util::Format(L"o runtime encerrou antes de concluir o aquecimento (código %lu)", (unsigned long)exit_code);
+        else
+            st.error = util::Format(L"o runtime encerrou com código %lu", (unsigned long)exit_code);
+    }
+    sopt::SaveState(shader_state_path, st);
+    shader_state = st;
+    shader_cache = cs;
+
+    if (st.ok) {
+        if (cs.files > 0) {
+            ShowToast(util::Format(L"Otimização concluída: %d shaders no cache (%s).",
+                                   cs.files, sopt::FormatBytes(cs.bytes).c_str()), 8000);
+        } else {
+            ShowToast(L"Otimização concluída, mas nenhum shader foi compilado (o jogo chegou a renderizar?).", 9000);
+        }
+    } else {
+        ShowToast(L"Otimização não concluída: " + st.error + L". Veja work\\logs\\shader-optimize.log.", 10000);
+    }
 }
 
 std::wstring AppState::WorkerLabel(WorkerKind k)
@@ -509,17 +672,29 @@ void AppState::Poll()
             ShowToast(util::Format(L"%s falhou (código %lu). Veja a saída em Mods / Dublagem.", WorkerLabel(kind).c_str(), (unsigned long)code), 7000);
         }
     }
-    if (runtime_proc && WaitForSingleObject(runtime_proc, 0) == WAIT_OBJECT_0) {
-        DWORD code = 0;
-        GetExitCodeProcess(runtime_proc, &code);
-        CloseHandle(runtime_proc);
-        runtime_proc = nullptr;
-        runtime_exit_code = code;
-        // Accumulate play time (shown in the left panel and persisted in launcher.ini).
-        settings.played_seconds += ElapsedSeconds(runtime_start_tick);
-        SaveSettingsFile();
-        ShowToast(util::Format(L"Runtime encerrado (código %lu) • %s. Log em work\\logs.", (unsigned long)code,
-                               util::FormatPlaytime(settings.played_seconds).c_str()), 6000);
+    if (runtime_proc) {
+        if (WaitForSingleObject(runtime_proc, 0) == WAIT_OBJECT_0) {
+            DWORD code = 0;
+            GetExitCodeProcess(runtime_proc, &code);
+            CloseHandle(runtime_proc);
+            runtime_proc = nullptr;
+            runtime_exit_code = code;
+            if (optimizing) {
+                FinishShaderOptimize(code);
+            } else {
+                // Accumulate play time (shown in the left panel and persisted in launcher.ini).
+                settings.played_seconds += ElapsedSeconds(runtime_start_tick);
+                SaveSettingsFile();
+                ShowToast(util::Format(L"Runtime encerrado (código %lu) • %s. Log em work\\logs.", (unsigned long)code,
+                                       util::FormatPlaytime(settings.played_seconds).c_str()), 6000);
+            }
+        } else if (optimizing) {
+            DWORD tick = util::TickNow();
+            if (tick - optimize_last_scan_tick >= 1000u) {
+                optimize_last_scan_tick = tick;
+                shader_cache = sopt::ScanCache(shader_cache_dir);
+            }
+        }
     }
 }
 

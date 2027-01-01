@@ -48,6 +48,7 @@
 
 #ifndef _WIN32
 #include "guest_arena.h"   /* the 4 GB aligned guest arena, see alloc_guest_vm */
+#include <time.h>          /* clock_gettime for the sub-ms frame clock */
 #endif
 
 #if defined(__APPLE__)
@@ -114,6 +115,7 @@ void     cellGcmTickFlip(void);
 int      cellGcm_take_flip_pending(void);
 void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
 void     cellGcm_fifo_kick_wait(unsigned ms); /* idle wait, woken by a kick */
+void*    cellGcm_fifo_kick_event(void);       /* auto-reset event the kick signals */
 unsigned cellGcm_flip_request_count(void);
 }
 
@@ -175,6 +177,13 @@ extern "C" int  rsx_null_backend_pump_messages(void);
  * surface the RSX backend presents into. */
 static uint32_t g_window_width  = DEFAULT_WINDOW_WIDTH;
 static uint32_t g_window_height = DEFAULT_WINDOW_HEIGHT;
+/* GOW3_WARMUP_SECONDS: shader/pipeline warm-up pass driven by the launcher.
+ * When > 0 the frame clock asks the host to quit after that many seconds so
+ * the persistent shader cache written during the run can be reused later. */
+static uint32_t g_warmup_seconds = 0;
+/* GOW3_FPS: frame clock target, 60..240 (default 60 = the original 60 Hz
+ * vblank beat). Drives cellGcmTickVBlank/TickFlip at the chosen rate. */
+static uint32_t g_target_fps = 60;
 
 static uint32_t env_u32(const char* name, uint32_t fallback, uint32_t lo, uint32_t hi)
 {
@@ -217,6 +226,88 @@ static void present_guest_frame(void)
     InterlockedIncrement(&g_frames_presented);
 }
 
+/* Monotonic clock in microseconds: QueryPerformanceCounter on Windows (needed
+ * for sub-millisecond pacing above 60 FPS), clock_gettime elsewhere. */
+static uint64_t clock_us_now(void)
+{
+#ifdef _WIN32
+    static LARGE_INTEGER freq = {};
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    const uint64_t f = (uint64_t)freq.QuadPart;
+    const uint64_t t = (uint64_t)c.QuadPart;
+    return (t / f) * 1000000ull + ((t % f) * 1000000ull) / f;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
+#endif
+}
+
+/* Wait for the next frame-clock wake-up (or a FIFO kick), at most 4 ms ahead
+ * so the window message pump and the FIFO drain keep their existing cadence.
+ * On Windows a high-resolution waitable timer avoids the ~1 ms quantization of
+ * Sleep/WaitForSingleObject timeouts, which matters at 120..240 FPS. */
+#ifdef _WIN32
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002u
+#endif
+static HANDLE g_frame_timer = NULL;
+static void frame_wait_until(uint64_t deadline_us)
+{
+    uint64_t now = clock_us_now();
+    if (deadline_us <= now) return;
+    uint64_t wait_us = deadline_us - now;
+    if (wait_us > 4000ull) wait_us = 4000ull;
+    if (!g_frame_timer) {
+        /* Resolve dynamically so older SDK headers / pre-1803 Windows keep
+         * compiling and fall back to a regular waitable timer. */
+        typedef HANDLE (WINAPI *CreateWaitableTimerExWFn)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
+        static CreateWaitableTimerExWFn pCreate = NULL;
+        static int resolved = 0;
+        if (!resolved) {
+            resolved = 1;
+            HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+            if (k32) pCreate = reinterpret_cast<CreateWaitableTimerExWFn>(
+                GetProcAddress(k32, "CreateWaitableTimerExW"));
+        }
+        if (pCreate) {
+            g_frame_timer = pCreate(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            if (!g_frame_timer) g_frame_timer = pCreate(NULL, NULL, 0, TIMER_ALL_ACCESS);
+        }
+    }
+    if (!g_frame_timer) {
+        cellGcm_fifo_kick_wait((unsigned)((wait_us + 999ull) / 1000ull));
+        return;
+    }
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)(wait_us * 10ull);   /* relative, 100 ns units */
+    if (!SetWaitableTimer(g_frame_timer, &due, 0, NULL, NULL, FALSE)) {
+        cellGcm_fifo_kick_wait((unsigned)((wait_us + 999ull) / 1000ull));
+        return;
+    }
+    HANDLE kick = (HANDLE)cellGcm_fifo_kick_event();
+    if (kick) {
+        HANDLE waits[2] = { kick, g_frame_timer };
+        WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+    } else {
+        WaitForSingleObject(g_frame_timer, INFINITE);
+    }
+}
+#else
+static void frame_wait_until(uint64_t deadline_us)
+{
+    uint64_t now = clock_us_now();
+    if (deadline_us <= now) return;
+    uint64_t wait_us = deadline_us - now;
+    if (wait_us > 4000ull) wait_us = 4000ull;
+    unsigned wait_ms = (unsigned)(wait_us / 1000ull);
+    if (wait_ms == 0) { Sleep(0); return; }
+    cellGcm_fifo_kick_wait(wait_ms);
+}
+#endif
+
 static DWORD WINAPI frame_clock(LPVOID)
 {
     const char* title = getenv("PS3_TITLE");
@@ -226,19 +317,27 @@ static DWORD WINAPI frame_clock(LPVOID)
     fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
             rsx_ok ? "OK -- window open" : "FAILED");
 
-    unsigned  last_flip = 0;
-    ULONGLONG next_tick = GetTickCount64();
+    const uint32_t fps = g_target_fps ? g_target_fps : 60u;
+    const uint64_t tick_whole_us = 1000000ull / fps;
+    const uint64_t tick_rem_us = 1000000ull % fps;
+    uint64_t rem_acc = 0;
+
+    unsigned last_flip = 0;
+    uint64_t now_us = clock_us_now();
+    uint64_t next_tick_us = now_us;
+    const uint64_t warmup_start_us = now_us;
+    int warmup_done = 0;
 
     for (;;) {
-        /* Wait on the FIFO kick event, not a flat Sleep(4): the runtime
-         * signals it when the guest needs the walker now (a dry fence queue,
-         * a ring recycle, and, opted in, an SPU write of put). Nothing kicks:
-         * the same 4 ms. GCM_FIFO_KICK=0 restores the plain sleep. */
-        cellGcm_fifo_kick_wait(4);
-        ULONGLONG now = GetTickCount64();
+        /* Wait on the FIFO kick event (the runtime signals it when the guest
+         * needs the walker now: dry fence queue, ring recycle, ...) or on the
+         * next frame tick, whichever comes first. Nothing kicks: at most the
+         * old 4 ms cadence. GCM_FIFO_KICK=0 restores the plain timeout. */
+        frame_wait_until(next_tick_us);
+        now_us = clock_us_now();
 
         int fired = 0;
-        while ((long long)(now - next_tick) >= 0 && fired < 240) {
+        while ((int64_t)(now_us - next_tick_us) >= 0 && fired < 240) {
             cellGcmTickVBlank();
             cellGcmTickFlip();
             /* Present a pending flip BEFORE draining any further. The flip
@@ -252,12 +351,27 @@ static DWORD WINAPI frame_clock(LPVOID)
             }
             /* Drain the FIFO every tick. This is what writes the RSX sync-fence
              * labels the game's per-frame logic blocks on, so it has to keep
-             * advancing at 60 Hz even while present() throttles. */
+             * advancing at the frame-clock rate even while present() throttles. */
             if (rsx_ok) cellGcm_rsx_process_fifo();
-            next_tick += 16;             /* ~60 Hz */
+            /* Exact average period: 1e6/fps us, fractional remainder carried. */
+            next_tick_us += tick_whole_us;
+            rem_acc += tick_rem_us;
+            if (rem_acc >= fps) { rem_acc -= fps; next_tick_us += 1; }
             fired++;
         }
-        if (fired >= 240) next_tick = now;   /* fell too far behind -- resync */
+        if (fired >= 240) next_tick_us = now_us;   /* fell too far behind -- resync */
+        if (g_warmup_seconds && !warmup_done) {
+            const uint64_t elapsed_us = clock_us_now() - warmup_start_us;
+            if (elapsed_us >= (uint64_t)g_warmup_seconds * 1000000ull) {
+                warmup_done = 1;
+                printf("[warmup] complete seconds=%u frames=%u\n",
+                       (unsigned)(elapsed_us / 1000000ull), (unsigned)g_frames_presented);
+                fflush(stdout);
+                fflush(stderr);
+                ps3_host_quit("warm-up complete");
+                return 0;
+            }
+        }
         if (auto poll = port_extension()->frame_poll) poll();
 
         /* Drain at the outer cadence too, not only on the 16 ms tick: titles
@@ -475,6 +589,53 @@ int main(int argc, char** argv)
 
     g_window_width  = env_u32("GOW3_WIDTH",  DEFAULT_WINDOW_WIDTH,  320, 7680);
     g_window_height = env_u32("GOW3_HEIGHT", DEFAULT_WINDOW_HEIGHT, 240, 4320);
+    g_warmup_seconds = env_u32("GOW3_WARMUP_SECONDS", 0, 0, 3600);
+    g_target_fps = env_u32("GOW3_FPS", 60, 60, 240);
+
+    /* Above 60 FPS Present(1,0) would cap the swap chain at the display
+     * refresh; let the D3D12 backend present unthrottled so the frame clock
+     * target can be reached (tearing is allowed where DXGI supports it). An
+     * explicit D3D12_VSYNC in the environment always wins. */
+    if (g_target_fps > 60 && !getenv("D3D12_VSYNC")) {
+#ifdef _WIN32
+        _putenv_s("D3D12_VSYNC", "0");
+#else
+        setenv("D3D12_VSYNC", "0", 1);
+#endif
+    }
+
+    /* SPU: the launcher lift extracts and lifts every embedded SPU image and
+     * the runtime build links them (PORT_ENABLE_SPU=ON). The SDK keeps a small
+     * micro-interpreter only for runtime-generated SMC stubs; the opt-in
+     * fallback that interprets unlifted SPU code (SPU_INTERP_UNLIFTED) is
+     * forced off unless GOW3_ALLOW_SPU_INTERP=1 is set for diagnostics. */
+    if (!getenv("GOW3_ALLOW_SPU_INTERP") && getenv("SPU_INTERP_UNLIFTED")) {
+        printf("[boot] SPU: SPU_INTERP_UNLIFTED desativado (use GOW3_ALLOW_SPU_INTERP=1 para depurar)\n");
+#ifdef _WIN32
+        _putenv_s("SPU_INTERP_UNLIFTED", "");
+#else
+        unsetenv("SPU_INTERP_UNLIFTED");
+#endif
+    }
+
+    /* Persistent shader disk cache (rsx_live_draw.c reads RSX_SHADER_CACHE_DIR
+     * and RSX_NO_SHADER_DISK_CACHE). GOW3_SHADER_CACHE_DIR is the launcher's
+     * project-local cache; map it before the backend initializes. */
+    if (const char* cache_dir = getenv("GOW3_SHADER_CACHE_DIR"); cache_dir && *cache_dir) {
+#ifdef _WIN32
+        _putenv_s("RSX_SHADER_CACHE_DIR", cache_dir);
+        _putenv_s("RSX_NO_SHADER_DISK_CACHE", "");   /* empty value removes the name */
+#else
+        setenv("RSX_SHADER_CACHE_DIR", cache_dir, 1);
+        unsetenv("RSX_NO_SHADER_DISK_CACHE");
+#endif
+    }
+    if (const char* sc = getenv("RSX_SHADER_CACHE_DIR"); sc && *sc)
+        printf("[boot] shader cache: %s\n", sc);
+    if (getenv("RSX_NO_SHADER_DISK_CACHE"))
+        printf("[boot] shader cache: disabled\n");
+    if (g_warmup_seconds)
+        printf("[boot] warm-up: %u s\n", g_warmup_seconds);
     if (!getenv("PS3_TITLE") || !*getenv("PS3_TITLE")) {
 #ifdef _WIN32
         _putenv_s("PS3_TITLE", "God of War III");
@@ -483,6 +644,9 @@ int main(int argc, char** argv)
 
     printf("=== ps3recomp game runner - God of War III ===\n");
     printf("[boot] window %ux%u\n", g_window_width, g_window_height);
+    printf("[boot] fps limit: %u (frame clock %.3f ms)\n", g_target_fps, 1000.0 / (double)g_target_fps);
+    if (const char* vs = getenv("D3D12_VSYNC"); vs && vs[0] == '0')
+        printf("[boot] D3D12_VSYNC=0 (present sem vsync)\n");
 
     /* Build extensions (port_extension.h): null unless one is registered. */
     if (auto prepare = port_extension()->prepare) prepare(elf_arg);

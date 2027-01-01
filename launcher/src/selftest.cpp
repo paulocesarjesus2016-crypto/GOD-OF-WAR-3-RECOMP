@@ -3,6 +3,7 @@
 #include "sfo.h"
 #include "locate.h"
 #include "settings.h"
+#include "shaderopt.h"
 #include "app.h"
 #include "music.h"
 #include "res.h"
@@ -301,6 +302,20 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         s.update_check = 0;
         R.Check(SaveSettings(ini, s) && LoadSettings(ini, L"C:\\fallback").update_check == 0,
                 L"Settings round-trip update_check=0");
+
+        s.update_check = 1;
+        s.shader_cache = 0;
+        s.shader_opt_seconds = 120;
+        s.fps = 144;
+        Settings l2 = (SaveSettings(ini, s) ? LoadSettings(ini, L"C:\\fallback") : Settings{});
+        R.Check(l2.shader_cache == 0 && l2.shader_opt_seconds == 120 && l2.fps == 144,
+                L"Settings round-trip shader_cache=0, shader_opt_seconds=120, fps=144");
+
+        std::wstring badIni = util::Join(temp, L"cfg\\bad.ini");
+        WriteAscii(badIni, "fps=500\r\nshader_opt_seconds=2\r\nshader_cache=0\r\n");
+        Settings bad = LoadSettings(badIni, L"C:\\proj");
+        R.Check(bad.fps == 60 && bad.shader_opt_seconds == 60 && bad.shader_cache == 0,
+                L"Settings: fps e shader_opt_seconds fora da faixa usam o padrao");
     }
 
     // --- game location --------------------------------------------------------------
@@ -398,12 +413,23 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         app.root = proj;
         app.ini_path = util::Join(proj, L"launcher.ini");
         app.logs_dir = util::Join(proj, L"work\\logs");
+        app.shader_cache_dir = sopt::CacheDir(proj);
+        app.shader_state_path = sopt::StatePath(proj);
+        app.shader_opt_log = util::Join(proj, L"work\\logs\\shader-optimize.log");
         app.settings.game_dir = stdRoot;
         app.settings.width = 1280;
         app.settings.height = 720;
         app.Refresh();
         std::wstring why;
         R.Check(app.loc.ok && app.CanPlay(&why), L"AppState: pronto para jogar com jogo + lift + runtime", why);
+
+        app.SetFps(144);
+        R.Check(app.settings.fps == 144 && LoadSettings(app.ini_path, proj).fps == 144, L"AppState: SetFps grava fps=144");
+        app.SetFps(500);
+        R.Check(app.settings.fps == 144, L"AppState: SetFps ignora valor fora de 60..240");
+        std::wstring optErr;
+        int clr = app.ClearShaderCache(optErr);
+        R.Check(clr == 0 && optErr.empty(), L"AppState: ClearShaderCache em cache vazio = 0", optErr);
 
         app.settings.elf_override = util::Join(ps4Root, L"PS3_GAME\\USRDIR\\EBOOT.ELF");
         app.Refresh();
@@ -419,6 +445,9 @@ int RunLauncherSelfTest(const std::wstring& report_path)
 
         std::wstring runErr;
         R.Check(!app.LaunchRuntime(runErr) && !runErr.empty(), L"AppState: LaunchRuntime recusa com pre-condicao falha", runErr);
+        std::wstring shaderErr;
+        R.Check(!app.StartShaderOptimize(shaderErr) && !shaderErr.empty(),
+                L"AppState: StartShaderOptimize recusa com pre-condicao falha", shaderErr);
     }
 
     // --- log tail ------------------------------------------------------------------
@@ -459,6 +488,7 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         R.Check(upd::CompareVersions(L"v0.2.2", L"0.2.2") == 0, L"upd: prefixo v ignorado");
         R.Check(upd::CompareVersions(L"0.2.10", L"0.2.2") > 0, L"upd: 0.2.10 > 0.2.2 (comparacao numerica)");
         R.Check(upd::CompareVersions(L"1.0", L"1.0.0") == 0, L"upd: 1.0 == 1.0.0");
+        R.Check(upd::CompareVersions(upd::CurrentVersion(), L"0.2.2") > 0, L"upd: versao atual > 0.2.2");
 
         std::wstring st = util::Join(temp, L"upd\\update-state.ini");
         WriteAscii(st,
@@ -507,6 +537,70 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         const void* ud = nullptr;
         size_t us = 0;
         R.Check(res::Find(res::kUpdateScriptId, &ud, &us) && us > 1000, L"res: script de atualizacao embutido no EXE");
+    }
+
+    // --- shader/pipeline optimization helpers (shaderopt.cpp) ---------------------------
+    {
+        R.Check(sopt::CacheDir(L"C:\\proj") == L"C:\\proj\\work\\shadercache", L"sopt: CacheDir em work\\shadercache");
+        R.Check(sopt::StatePath(L"C:\\proj") == L"C:\\proj\\work\\shader-opt-state.ini", L"sopt: StatePath em work\\shader-opt-state.ini");
+
+        std::wstring cacheDir = sopt::CacheDir(temp);
+        R.Check(sopt::EnsureCacheDir(cacheDir) && util::DirExists(cacheDir), L"sopt: EnsureCacheDir cria a pasta");
+        R.Check(sopt::ScanCache(cacheDir).files == 0, L"sopt: cache vazio = 0 arquivos");
+
+        WriteBytes(util::Join(cacheDir, L"V_0123456789abcdef_120.bin"), std::vector<uint8_t>(100, 0x56));
+        WriteBytes(util::Join(cacheDir, L"P_fedcba9876543210_240.bin"), std::vector<uint8_t>(250, 0x50));
+        WriteAscii(util::Join(cacheDir, L"readme.txt"), "nao e shader");
+        WriteAscii(util::Join(cacheDir, L"V_.bin"), "curto demais");
+        sopt::CacheStats cs = sopt::ScanCache(cacheDir);
+        R.Check(cs.files == 2 && cs.vs == 1 && cs.ps == 1 && cs.bytes == 350, L"sopt: ScanCache conta V_/P_*.bin e bytes");
+        R.Check(sopt::FormatBytes(512) == L"512 B", L"sopt: FormatBytes bytes");
+        R.Check(sopt::FormatBytes(2048) == L"2.0 KB", L"sopt: FormatBytes KB");
+        R.Check(sopt::FormatBytes(5ull * 1024 * 1024) == L"5.0 MB", L"sopt: FormatBytes MB");
+        std::wstring summ = sopt::SummaryText(cs);
+        R.Check(Contains(summ, L"2 shader") && Contains(summ, L"V 1") && Contains(summ, L"P 1"), L"sopt: SummaryText", summ);
+
+        std::wstring stp = sopt::StatePath(temp);
+        sopt::State st;
+        st.present = true;
+        st.ok = true;
+        st.status = L"ok";
+        st.started_utc = L"2027-01-01T12:00:00Z";
+        st.done_utc = L"2027-01-01T12:01:00Z";
+        st.elf_sha256 = L"ABCDEF0123456789";
+        st.elf_path = L"game\\PS3_GAME\\USRDIR\\EBOOT.ELF";
+        st.seconds = 60;
+        st.elapsed = 61;
+        st.frames = 3600;
+        st.cache = cs;
+        R.Check(sopt::SaveState(stp, st), L"sopt: SaveState grava shader-opt-state.ini");
+        sopt::State ld = sopt::LoadState(stp);
+        R.Check(ld.present && ld.ok && !ld.running && ld.status == L"ok", L"sopt: LoadState status");
+        R.Check(ld.elf_sha256 == st.elf_sha256 && ld.elapsed == 61 && ld.frames == 3600 && ld.seconds == 60,
+                L"sopt: LoadState campos do aquecimento");
+        R.Check(ld.cache.files == 2 && ld.cache.vs == 1 && ld.cache.ps == 1 && ld.cache.bytes == 350,
+                L"sopt: LoadState estatisticas do cache");
+        R.Check(ld.ReadyFor(L"abcdef0123456789"), L"sopt: ReadyFor aceita o mesmo ELF (case-insensitive)");
+        R.Check(!ld.ReadyFor(L"outro"), L"sopt: ReadyFor recusa outro ELF");
+        R.Check(!ld.ReadyFor(L""), L"sopt: ReadyFor recusa hash vazio");
+        st.ok = false;
+        st.status = L"error";
+        st.error = L"runtime saiu antes";
+        R.Check(sopt::SaveState(stp, st) && !sopt::LoadState(stp).ReadyFor(L"abcdef0123456789"), L"sopt: estado com erro nao fica pronto");
+        R.Check(sopt::LoadState(stp).error == L"runtime saiu antes", L"sopt: LoadState preserva a mensagem de erro");
+
+        std::wstring log = util::Join(temp, L"logs\\shader-optimize.log");
+        WriteAscii(log, "[boot] shader cache: work\\shadercache\\r\\n[rsx] D3D12 backend init OK\\r\\n[warmup] complete seconds=61 frames=3599\\r\\n[quit] requested (warm-up complete)\\r\\n");
+        int psec = 0, pfr = 0;
+        R.Check(sopt::ParseWarmupComplete(log, psec, pfr) && psec == 61 && pfr == 3599, L"sopt: ParseWarmupComplete le seconds/frames");
+        WriteAscii(log, "[boot] sem marcador\\r\\n[rsx] D3D12 backend init FAILED\\r\\n");
+        R.Check(!sopt::ParseWarmupComplete(log, psec, pfr), L"sopt: ParseWarmupComplete sem marcador = false");
+        R.Check(!sopt::ParseWarmupComplete(util::Join(temp, L"logs\\nao-existe.log"), psec, pfr), L"sopt: ParseWarmupComplete log ausente = false");
+
+        int removed = sopt::ClearCache(cacheDir);
+        R.Check(removed == 2 && sopt::ScanCache(cacheDir).files == 0 && util::FileExists(util::Join(cacheDir, L"readme.txt")),
+                L"sopt: ClearCache remove so V_/P_*.bin");
+        R.Check(sopt::DeleteState(stp) && !util::FileExists(stp), L"sopt: DeleteState apaga o estado");
     }
 
     // --- report + cleanup ------------------------------------------------------------

@@ -19,7 +19,29 @@ Gow3Recomp.exe <EBOOT.ELF> [vfs-root]
 - `vfs-root` (opcional): pasta que contém `PS3_GAME`. Se omitido, usa
   `PS3_VFS_ROOT` ou deriva do caminho do ELF.
 - Variáveis lidas: `GOW3_WIDTH`, `GOW3_HEIGHT` (janela; padrão 1280x720),
-  `PS3_TITLE` (título da janela), `GOW3_ELF` (ELF quando não vem por argv).
+  `PS3_TITLE` (título da janela), `GOW3_ELF` (ELF quando não vem por argv),
+  `GOW3_FPS` (60..240, padrão 60), `GOW3_SHADER_CACHE_DIR` (cache persistente de
+  shaders, mapeada para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento
+  único; encerra com `[warmup] complete`), `GOW3_ALLOW_SPU_INTERP=1` (reabilita o
+  fallback `SPU_INTERP_UNLIFTED`; por padrão o runtime o desliga).
+
+## Pacing, cache e SPU
+
+- O relógio de quadros usa QPC (`QueryPerformanceCounter`) com período fracionário
+  `1e6/fps` µs e waitable timer de alta resolução (fallback: timer Windows comum ou
+  `cellGcm_fifo_kick_wait`), bombeando janela e FIFO a cada acordada.
+- Com `GOW3_FPS > 60`, o runtime define `D3D12_VSYNC=0` (a menos que já esteja
+  definido) para o present não ficar preso ao refresh do monitor. Acima de 60 o
+  vblank/relógio de quadros do GCM acelera junto; jogos presos ao vblank podem
+  rodar mais rápido. Não testado com o EBOOT real de GOW3.
+- O cache de shaders em disco é o do SDK (`rsx_live_draw.c`): `V_<hash>_<len>.bin` e
+  `P_<hash>_<len>.bin` em `RSX_SHADER_CACHE_DIR`. O launcher aponta para
+  `work\shadercache`; `RSX_NO_SHADER_DISK_CACHE=1` desliga o cache.
+- `PPU` é 100% recompilado (não há interpretador PPU no SDK). O `SPU` é liftado por
+  padrão; o interpretador SPU do SDK fica só no micro-passo de código gerado em
+  runtime (SMC). `SPU_INTERP_UNLIFTED` (interpretar SPU não liftado) é forçado a
+  desligado no boot, salvo `GOW3_ALLOW_SPU_INTERP=1`. HLE e RSX/D3D12 são camadas
+  do SDK.
 
 O launcher (`build/launcher/Gow3Launcher.exe`) monta essa linha de comando e
 define as variáveis. O runtime em si não depende do launcher.

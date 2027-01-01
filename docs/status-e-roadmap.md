@@ -13,9 +13,10 @@ CMake/Ninja em `C:\mingw64\mingw64\bin`, SDK `ps3recomp v0.20.0` (SHA-256
 | Smoke do SDK (`make_smoke_elf.py` → `lift` sintético → `build-runtime.ps1` → executar) | Lift do smoke gerou `work\smoke-lift\{ppu_recomp.h, smoke_recomp.c}`; runtime compilou (175/175 alvos, ~3 min) em `build\smoke-runtime\Gow3Recomp.exe`; execução real: backend **D3D12** inicializou na RTX 3060, 3 frames renderizados, `[smoke] PASS`, código de saída 0 |
 | `scripts\lift.ps1` — caminho de erro | Com um ELF mínimo sem funções (`work\smoke\smoke.elf`): `ppu_loader` OK e `ppu_lifter` retorna "No functions found"; o script trata e mostra a mensagem sem stack trace |
 | `scripts\lift.ps1` — caminho de sucesso | Testado com um EBOOT.ELF real de PS3 de outro título (PlayStation All-Stars Battle Royale, 13,2 MB, só para validar o pipeline) usando `-FunctionsJson` com 12 funções, `-ChunkLines 10000 -Jobs 4 -NoSpu`. Resultado na seção "Validação do lift" abaixo |
-| `scripts\build-launcher.ps1` | `build\launcher\Gow3Launcher.exe` (v0.2.2, ~15,2 MB / 15.560.704 bytes; 11 fontes) compilado e linkado sem erros nem warnings; embute `launcher\assets\music.mp3` (`RCDATA 101`), `launcher\assets\hero.jpg` (`RCDATA 102`) e `scripts\update.ps1` (`RCDATA 103`) via `llvm-rc`; `hero.jpg` também é copiada para `build\launcher\assets\` |
-| `Gow3Launcher.exe --self-test` | **78 passaram, 0 falharam** (ver `work\logs\selftest.txt`; o arquivo é gerado de novo a cada execução) |
-| Interface do launcher | Executada de verdade com `--game` apontando para jogos sintéticos locais e sem jogo; as 5 seções foram capturadas via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), revisadas visualmente, e os cliques de troca de aba, resolução, atualização, toast e fechar foram exercitados por mensagens Win32. O hover não foi comprovado por `PostMessage` (o `TrackMouseEvent(TME_LEAVE)` dispara `WM_MOUSELEAVE` porque o cursor físico não está na janela) — a validação de hover com cursor real não foi feita. O EXE final (v0.2.1) copiado sozinho para uma pasta vazia (só `Gow3Launcher.exe`, sem `hero.jpg` nem `assets\`) mostrou, via `PrintWindow`, a arte do Kratos embutida (`RCDATA 102`) e o botão **MÚSICA** aceso; a build v0.2.2 também foi testada sozinha em pasta vazia (seção **Atualizações**) |
+| `scripts\build-launcher.ps1` | `build\launcher\Gow3Launcher.exe` (v0.2.3, 15.675.392 bytes / 15.308 KB; 12 fontes) compilado e linkado sem erros nem warnings; embute `launcher\assets\music.mp3` (`RCDATA 101`), `launcher\assets\hero.jpg` (`RCDATA 102`) e `scripts\update.ps1` (`RCDATA 103`) via `llvm-rc`; `hero.jpg` também é copiada para `build\launcher\assets\` |
+| `Gow3Launcher.exe --self-test` | **108 passaram, 0 falharam** (eram 78 na v0.2.2; ver `work\logs\selftest.txt`; o arquivo é gerado de novo a cada execução) |
+| Interface do launcher | Executada de verdade com `--game` apontando para jogos sintéticos locais e sem jogo; as 5 seções foram capturadas via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), revisadas visualmente, e os cliques de troca de aba, resolução, atualização, toast e fechar foram exercitados por mensagens Win32. O hover não foi comprovado por `PostMessage` (o `TrackMouseEvent(TME_LEAVE)` dispara `WM_MOUSELEAVE` porque o cursor físico não está na janela) — a validação de hover com cursor real não foi feita. O EXE final v0.2.3 copiado sozinho para uma pasta vazia (só `Gow3Launcher.exe`, sem `hero.jpg` nem `assets\`) mostrou, via `PrintWindow`, a arte do Kratos embutida (`RCDATA 102`), o botão **MÚSICA** aceso e as 5 abas (0..4) renderizadas; a versão 0.2.3 aparece no rodapé |
+| Otimização de shaders, FPS e SPU (v0.2.3) | Launcher e runtime como descritos abaixo. Teste E2E com um **runtime falso** (substitui `build\runtime\Gow3Recomp.exe` numa pasta temporária; não é o runtime real): 1) tile **144 FPS** gravou `fps=144` no `launcher.ini`; 2) **Otimizar agora** gravou `status=running` e `seconds=60` em `work\shader-opt-state.ini`, o processo filho recebeu `GOW3_FPS=144`, `GOW3_WARMUP_SECONDS=60`, `GOW3_SHADER_CACHE_DIR=...\work\shadercache`, sem `RSX_NO_SHADER_DISK_CACHE`, `PS3_TITLE=God of War III (otimizando shaders)` e os argumentos ELF/VFS; o log teve `[warmup] complete seconds=60 frames=8640` e `[quit] requested`; o estado final ficou `status=ok`, `frames=8640`, `cache_files=6`, `cache_vs=3`, `cache_ps=3`, `cache_bytes=720`, `elf_sha256` batendo, com 6 `V_*.bin`/`P_*.bin` em disco; 3) **JOGAR** normal passou `GOW3_FPS=144`, o cache e `PS3_TITLE=God of War III`, sem `GOW3_WARMUP_SECONDS`; 4) cache desligado gravou `shader_cache=0` e o runtime recebeu `RSX_NO_SHADER_DISK_CACHE=1` com `GOW3_SHADER_CACHE_DIR` vazio; 5) tempo de aquecimento ciclou 60→120 s; 6) com o runtime falso saindo com código 3 antes do marcador, o estado ficou `status=error` ("código 3"), o log mostrou `WARMUP=120` sem `[warmup] complete`, e a UI mostrou **INCOMPLETA** / **Otimizar agora**; 7) **Limpar cache** removeu os 6 binários e o `shader-opt-state.ini`, voltando a **NÃO FEITA** e mantendo 120 s; 8) o tile **240 FPS** gravou `fps=240` e o tile **60 FPS** voltou para `fps=60`. O `runtime/main.cpp` compilou para objeto com `clang-cl /c /O2 /W3 /MD` (código 0, `main.obj` 18.669 bytes) contra os headers do SDK com um `ppu_recomp.h` fictício — **não foi linkado nem executado**; portanto o relógio de quadros com QPC/timer de alta resolução, o `D3D12_VSYNC=0` automático e o desligamento de `SPU_INTERP_UNLIFTED` não foram exercitados em execução real |
 | Atualizações do launcher (`update.cpp`, `scripts\update.ps1`) | `scripts\update.ps1` passou no parser do PowerShell e é ASCII puro. Verificação real contra a API do GitHub (release v0.2.1): `-Check` gravou `status=ok`, `latest=0.2.1`; o EXE v0.2.2 standalone fez a checagem automática ao abrir e gravou `work\update-state.ini`. Cliques via `PostMessage` na seção **Atualizações**: **Verificar agora** repetiu a consulta (novo `checked_utc`), o toggle gravou `update_check=0` no `launcher.ini` e a captura mostrou o toast "Você está na versão mais recente (v0.2.2)". Fluxo completo **Check → Download → Apply → restart** testado com servidor HTTP local e `GOW3_UPDATE_API` (release simulada v0.2.3): estado `tag=v0.2.3`, clique em **Baixar e atualizar**, `result.ini` com `status=ok` e SHA-256 correto, `apply.log` com `status=ok`, EXE alvo com o hash do pacote, processo antigo encerrado e nova instância iniciada do EXE atualizado. Caminho de erro de rede do `-Check` também testado (`status=error`, código 1). O download real de uma release mais nova pelo launcher não foi executado (a v0.2.2 já é a mais recente após a publicação) |
 | Música de fundo (`music.cpp`, embutida) | Faixa `launcher\assets\music.mp3` (14.347.385 bytes, 8 min 39 s) embutida no EXE como `RCDATA 101`. Teste isolado com o recurso do EXE: `EmbeddedPath` extraiu um arquivo com SHA-256 idêntico ao MP3, `Start` retornou 1, MCI reportou `playing` com posição 1447 ms após 1,5 s, `Shutdown` apagou o temporário; com um WAV sintético de 600 ms, `Tick` reiniciou a faixa ao terminar. No launcher com o arquivo externo escondido: botão **MÚSICA** aceso (faixa embutida), alternar desligou/religou e gravou `music=0/1` no `launcher.ini`, e o temporário `%TEMP%\gow3-recomp-bgm-<pid>.mp3` existiu durante a execução e foi removido ao fechar |
 | `scripts\decrypt-eboot.ps1` / `tools\decrypt_self.py` | Não executado com um SELF real (não há EBOOT.BIN de GOW3 nem arquivo de chaves nesta máquina). O script foi apenas verificado por análise estática e parse do PowerShell |
@@ -56,6 +57,21 @@ O `build-runtime.ps1` com esse lift de 1243 chunks não foi executado (compilar
 ~1 GB de C++ gerado levaria horas); o build do runtime foi verificado com o
 lift sintético do smoke (ver tabela acima).
 
+### Recomp x emulação (o que a v0.2.3 removeu e o que permanece)
+
+| Camada | Como roda | Emulação restante |
+|---|---|---|
+| **PPU** | 100% recompilado estaticamente para C++ (`work\recomp\ppu_recomp_*.cpp`), ligado ao runtime | **Nenhuma**: o SDK v0.20.0 não traz interpretador PPU e este projeto não adiciona nenhum |
+| **SPU** | O `lift.ps1` (padrão, e o launcher nunca passa `-NoSpu`) extrai as imagens SPU embutidas e as lifta para C++ (`work\spu\lifted`, `PORT_ENABLE_SPU=ON`) | O interpretador SPU do SDK permanece apenas no micro-passo de código gerado em tempo de execução (SMC), que não pode ser liftado estaticamente. O fallback opt-in `SPU_INTERP_UNLIFTED` (interpretar código SPU não liftado) é **desligado no boot do runtime** (v0.2.3, salvo `GOW3_ALLOW_SPU_INTERP=1`) |
+| **Sistema (syscalls, libs de firmware)** | HLE do SDK (`ps3recomp_runtime`) | Sim, por definição: não há PRX de firmware para liftar/substituir; syscalls e NIDs de firmware são atendidos por handlers HLE do SDK |
+| **GPU (RSX/GCM)** | Backend D3D12 do SDK traduzindo comandos GCM/RSX | Sim, por definição: não há GPU RSX no PC; shaders NV4097/shader cache/estado RSX são traduzidos para D3D12 pelo SDK |
+
+O `sdk/ps3recomp` é ignorado pelo git e **não é editado** por este projeto. Remover
+HLE/RSX exigiria reimplementar essas camadas ou liftar PRX de firmware (não feito e
+não testável sem o dump). As mudanças da v0.2.3 são no código do projeto
+(`runtime/main.cpp`, launcher): desligam o fallback de interpretador SPU não liftado,
+habilitam o cache persistente de shaders, o aquecimento único e o controle de FPS.
+
 ### Verificações estáticas
 
 - Todos os `scripts\*.ps1` passam no parser do PowerShell
@@ -85,6 +101,24 @@ lift sintético do smoke (ver tabela acima).
    conhecimento prévio; não foram confirmados contra um `PARAM.SFO` real nem
    contra fonte online nesta máquina (busca web indisponível). Outros IDs são
    aceitos com aviso.
+8. **Cache de shaders e aquecimento reais** — nenhum shader D3D12 de GOW3 foi
+   compilado ou gravado; não foram medidos o tempo do aquecimento, o tamanho do
+   cache, a taxa de acerto nem a redução de engasgos. O cache persistente do SDK
+   guarda só os binários de shaders (`V_*`/`P_*`); os PSOs D3D12 ficam em memória.
+9. **Desempenho e fluidez** — nada foi medido com o jogo: FPS real, frametime,
+   stutter, uso de GPU, CPU, VRAM ou RAM. As mudanças entregam o mecanismo (cache
+   em disco, aquecimento no launcher, relógio de quadros de alta resolução, vsync
+   off acima de 60); não há como prometer ganho ou "uso baixo" sem o dump.
+10. **FPS acima de 60 no jogo** — o relógio de quadros/vblank do GCM acelera junto
+    com `GOW3_FPS`; jogos presos ao vblank podem rodar mais rápido que o normal
+    (aceleração de tempo/física), e `D3D12_VSYNC=0` pode gerar tearing. A taxa
+    efetiva depende do hardware. O runtime não foi executado com o EBOOT; também
+    não foi testado com `PS3RECOMP_GCM_FLIP_PACING=adaptive` (opção do SDK com
+    período fixo de 1/60 s, que não combina com >60 FPS).
+11. **`SPU_INTERP_UNLIFTED` desligado com jogo real** — o comportamento padrão agora
+    é não interpretar SPU não liftado; se GOW3 carregar código SPU em runtime
+    (fora de SMC) o runtime tende a parar em vez de interpretar. Não exercitado
+    com o jogo; `GOW3_ALLOW_SPU_INTERP=1` existe só para diagnóstico.
 
 ## Roadmap para quem tem o dump
 
@@ -155,6 +189,27 @@ O template do runtime oferece pontos de extensão pensados para isso:
 - Liftar PRX de sistema com `tools\lift_prx.py` (libsre etc.) quando o HLE do
   SDK não for suficiente.
 - `sdk\ps3recomp\docs\GAME_PORTING_GUIDE.md` descreve o processo de port no SDK.
+
+### Fase 6 — Shaders, FPS e desempenho (depois do primeiro boot)
+
+1. **Aquecimento único**: na aba **Gráficos**, com o cache persistente ligado
+   (padrão), clique em **Otimizar agora**. O runtime abre com
+   `GOW3_WARMUP_SECONDS`, compila os shaders vistos e fecha ao completar o tempo
+   (`[warmup] complete` em `work\logs\shader-optimize.log`); o estado deve ficar
+   **PRONTA** em `work\shader-opt-state.ini` com o SHA-256 do EBOOT atual.
+2. **JOGAR** depois disso reaproveita `work\shadercache`; se trocar o EBOOT, o
+   launcher indica **OUTRO ELF (REFAÇA)**.
+3. **FPS**: use 60 como referência e só suba (75..240) se o monitor/hardware
+   acompanhar; observe se o jogo acelera (sintoma de lógica presa ao vblank) e se
+   há tearing com `D3D12_VSYNC=0`. Compare frametime/stutter com uma ferramenta
+   externa (ex.: PresentMon/CapFrameX) antes de afirmar ganho — nada foi medido
+   sem o dump.
+4. **SPU**: mantenha o lift padrão (com SPU). Se aparecer parada por SPU não
+   liftado, confira `spu_images` em `work\lift-state.ini` e refaça o lift sem
+   `-NoSpu`; use `GOW3_ALLOW_SPU_INTERP=1` só para diagnóstico.
+5. **Limites do SDK**: PSOs D3D12 ficam em memória e HLE/RSX/GCM vêm do
+   `sdk\ps3recomp` (não editado); melhorias que exijam mudar essas camadas
+   dependem do SDK a montante.
 
 > Aviso realista: God of War III é um título grande e tecnicamente pesado.
 > O lift estático e o runtime do ps3recomp dão a base, mas levar o jogo até o

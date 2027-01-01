@@ -42,9 +42,14 @@ backend = "d3d12"
 # Tamanho de janela vem do launcher (GOW3_WIDTH / GOW3_HEIGHT).
 width = 1280
 height = 720
+# Limite de quadros (GOW3_FPS, 60..240). Acima de 60 o runtime desliga o vsync
+# do D3D12 (D3D12_VSYNC=0) para nao prender o present ao refresh do monitor.
+fps = 60
 
 [spu]
 # scripts/lift.ps1 extrai os ELFs SPU embutidos no EBOOT.ELF e gera
-# work/spu/lifted/<imagem>/spu_recomp.c + spu_workloads.c.
-# Imagens não lifted rodam no interpretador SPU do runtime.
+# work/spu/lifted/<imagem>/spu_recomp.c + spu_workloads.c. Lift ligado por padrao.
+# O interpretador SPU do SDK fica so no micro-passo de codigo gerado em runtime
+# (SMC); o fallback SPU_INTERP_UNLIFTED e desligado no boot do runtime
+# (GOW3_ALLOW_SPU_INTERP=1 reabilita para diagnostico).
 enabled = true
