@@ -1,0 +1,50 @@
+# ps3recomp -- configuração de referência do port (God of War III / PS3)
+#
+# Referência apenas: nenhuma ferramenta do SDK lê este arquivo. Os caminhos vão
+# nos comandos (scripts/lift.ps1 e scripts/build-runtime.ps1). Mantido aqui
+# para documentar as decisões do port.
+
+[input]
+# ELF decriptado (EBOOT.BIN -> EBOOT.ELF) da cópia do operador.
+# Títulos conhecidos: BCUS98231 (América do Norte), BCES00533 (Europa), 1.00.
+elf_path = "../game/PS3_GAME/USRDIR/EBOOT.ELF"
+
+[output]
+output_dir = "../work/recomp/"
+func_prefix = "func_"
+
+[modules]
+# ps3recomp v0.20.0 responde estas bibliotecas por HLE (ver
+# sdk/ps3recomp/docs/MODULE_STATUS.md). Não há PRX de sistema lifted ainda.
+cellSysutil      = "hle"
+cellSysmodule    = "hle"
+sysPrxForUser    = "hle"
+cellFs           = "hle"
+cellPad          = "hle"
+cellAudio        = "hle"
+cellGcmSys       = "hle"
+cellSpurs        = "hle"
+cellSync         = "hle"
+cellSync2        = "hle"
+cellPngDec       = "hle"
+cellJpgDec       = "hle"
+cellFont         = "hle"
+cellFreeType     = "hle"
+cellL10n         = "hle"
+cellResc         = "hle"
+cellSaveData     = "hle"
+cellGame         = "hle"
+cellNetCtl       = "hle"
+
+[graphics]
+# D3D12 no Windows (escolhido em main.cpp pelo template do ps3recomp).
+backend = "d3d12"
+# Tamanho de janela vem do launcher (GOW3_WIDTH / GOW3_HEIGHT).
+width = 1280
+height = 720
+
+[spu]
+# scripts/lift.ps1 extrai os ELFs SPU embutidos no EBOOT.ELF e gera
+# work/spu/lifted/<imagem>/spu_recomp.c + spu_workloads.c.
+# Imagens não lifted rodam no interpretador SPU do runtime.
+enabled = true

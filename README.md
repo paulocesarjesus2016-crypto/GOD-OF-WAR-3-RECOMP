@@ -1,1 +1,213 @@
-# GOD-OF-WAR-3-RECOMP
+# gow3-recomp
+
+Recompilação estática (**recomp**) de **God of War III (PS3)** para PC Windows, com
+**launcher nativo em C++ (Win32 + GDI+)** e **runtime nativo** próprios, construídos
+sobre o toolkit [ps3recomp](https://github.com/sp00nznet/ps3recomp) `v0.20.0` (MIT).
+
+O launcher localiza o dump de PS3, decripta o `EBOOT.BIN` (opcional, com o **seu**
+arquivo de chaves), faz o lift estático do código PPU/SPU para C++, compila o
+runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
+
+> **Nada de dados do jogo neste repositório.** Nenhum EBOOT, imagem, chave de
+> decriptação ou conteúdo da Sony/SCE é incluído ou baixado. Você precisa da sua
+> própria cópia de God of War III (PS3) — disco ou backup legal.
+
+---
+
+## Estado atual (o que foi verificado de verdade)
+
+| Etapa | Situação |
+|---|---|
+| `scripts/setup.ps1` (SDK + `.venv`) | Verificado nesta máquina: SDK v0.20.0 (SHA-256 conferido), deps Python instaladas |
+| Build do runtime com o template do SDK | Verificado com o lift sintético de `make_smoke_elf.py`: `Gow3Recomp.exe` compilado, D3D12 inicializou na RTX 3060, 3 frames, `[smoke] PASS` |
+| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (~510 KB) |
+| Self-test do launcher (`--self-test`) | **59/59** verificações passando (sem interface) |
+| Interface do launcher | 4 abas renderizadas e capturadas em execução real (Início, Preparação, Configurações, Log) |
+| `scripts/lift.ps1` | Caminho de erro testado (ELF sem funções) e caminho de sucesso testado com um EBOOT.ELF real de PS3 de outro título (12 funções de entrada → 5068 funções, 1243 chunks, ~1,02 GB, 4 min 26 s, `gen_hle_nids` com 1244 handlers); artefatos apagados depois. O build do runtime com esse lift não foi executado (grande demais); lift/boot de GOW3 não foram executados (sem dump) |
+| Lift + boot de **God of War III** | **Não executado**: não há dump PS3 de GOW3 nesta máquina. Este é o próximo passo para quem tiver o dump |
+
+Detalhes em [`docs/status-e-roadmap.md`](docs/status-e-roadmap.md).
+
+---
+
+## Estrutura
+
+```
+gow3-recomp/
+├─ launcher/
+│  └─ src/            launcher C++ (Win32 + GDI+): util, sfo, settings, locate, app, ui, main, selftest
+├─ runtime/           runtime do jogo (Gow3Recomp), derivado de templates/project do ps3recomp
+│  ├─ CMakeLists.txt  defaults: sdk/ps3recomp, work/recomp, work/spu/lifted
+│  ├─ main.cpp        runner: EBOOT + VFS, janela D3D12 (GOW3_WIDTH/HEIGHT, PS3_TITLE)
+│  ├─ config.toml     referência das decisões do port (não é lido por ferramenta)
+│  └─ README.md
+├─ scripts/
+│  ├─ setup.ps1           baixa/verifica o SDK ps3recomp v0.20.0 e cria o .venv
+│  ├─ lift.ps1            EBOOT.ELF → work/recomp (C++ PPU) + work/spu (imagens SPU)
+│  ├─ build-runtime.ps1   compila build/runtime/Gow3Recomp.exe (clang-cl + Ninja)
+│  ├─ build-launcher.ps1  compila build/launcher/Gow3Launcher.exe
+│  ├─ prepare.ps1         lift (se preciso) + runtime — é o "Preparar tudo" do launcher
+│  ├─ build-all.ps1       pipeline completo: lift + runtime + launcher
+│  ├─ run.ps1             abre o launcher (padrão) ou roda o runtime no console (-Runtime)
+│  ├─ decrypt-eboot.ps1   EBOOT.BIN (SELF) → EBOOT.ELF com o seu arquivo de chaves
+│  └─ common.ps1          caminhos e helpers compartilhados
+├─ tools/
+│  └─ decrypt_self.py     decryptador SELF (MIT, de sp00nznet/twistedmetal); sem chaves embutidas
+├─ sdk/ps3recomp/     SDK ps3recomp v0.20.0 (checkout completo, MIT) — necessário para lift/build
+├─ game/              coloque aqui o dump: game/PS3_GAME/USRDIR/EBOOT.ELF
+├─ work/              gerado: meta/, recomp/, spu/, logs/, lift-state.ini
+├─ build/             gerado: runtime/Gow3Recomp.exe, launcher/Gow3Launcher.exe
+├─ docs/              arquitetura, pipeline, build, status e roadmap
+└─ .venv/             Python do projeto (criado pelo setup.ps1)
+```
+
+---
+
+## Requisitos
+
+- Windows 10/11 x64
+- Python 3.10+ (o `setup.ps1` cria o `.venv` com `capstone`, `construct`, `tabulate`, `tqdm`, `pycryptodome`)
+- `clang-cl` (LLVM) + headers/libs MSVC + `cmake` + `ninja`
+  - O projeto procura automaticamente: `clang-cl` no `PATH`, `%LOCALAPPDATA%\AllStarsPort\LLVM\bin`, `C:\Program Files\LLVM\bin`; MSVC no `%LOCALAPPDATA%\AllStarsPort\MSVC\env.bat` ou Visual Studio Build Tools (`vcvars64.bat`).
+  - Para caminhos diferentes, defina `GOW3_CLANG_CL` (caminho do `clang-cl.exe`), `PORT_LLVM`, `PORT_MSVC`.
+- PowerShell 5.1+ (os scripts são ASCII puro de propósito)
+- GPU com driver D3D12 (o runtime usa o backend D3D12 do ps3recomp no Windows)
+
+## Início rápido
+
+```powershell
+# 1) SDK + Python do projeto (uma vez)
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+
+# 2) Coloque o dump de God of War III (PS3) em game\ :
+#    game\PS3_GAME\USRDIR\EBOOT.ELF            (já decriptado — ex.: extraído pelo RPCS3)
+#    ou game\PS3_GAME\USRDIR\EBOOT.BIN         (SELF retail; o launcher pede o seu arquivo de chaves)
+
+# 3) Compile launcher + runtime + lift (ou use o launcher depois de compilar o launcher)
+powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+
+# 4) Abra o launcher
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1
+```
+
+Sem dump ainda? Compile e abra o launcher mesmo assim — ele mostra o que falta em
+cada etapa e roda o lift/build em segundo plano:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1
+```
+
+---
+
+## Launcher
+
+`build\launcher\Gow3Launcher.exe` — janela Win32 desenhada com GDI+, 4 abas, DPI-aware
+(por monitor), tema escuro.
+
+| Aba | O que faz |
+|---|---|
+| **Início** | Cartão do jogo (título, TITLE_ID, região, versão, categoria, pasta, executável, SHA-256), avisos, próximos passos, cartão de prontidão, log recente e botões **JOGAR**, **Preparar (lift + runtime)**, **Logs**, **Alterar pasta…**, **Abrir** |
+| **Preparação** | 1) Decriptar `EBOOT.BIN` (opcional, botão `Chaves…`), 2) Lift PPU + SPU, 3) Compilar runtime, 4) Preparar tudo — com saída ao vivo, barra de progresso e **Cancelar** |
+| **Configurações** | Pasta do jogo (com "Detectar" → `game\`), override de ELF (avançado), arquivo de chaves (scetool), resolução (1280×720, 1600×900, 1920×1080, 2560×1440) e informações de caminhos |
+| **Log** | Log atual (do worker ativo, do runtime em execução ou o mais recente em `work\logs`), rolagem pela roda do mouse, "Atualizar", "Abrir pasta" |
+
+- Configurações são gravadas em `build\launcher\launcher.ini` (UTF-8, ao lado do EXE).
+- Logs dos workers: `work\logs\launcher-lift.log`, `launcher-build.log`, `launcher-prepare.log`, `launcher-decrypt.log`; cada execução do runtime grava `work\logs\runtime-<timestamp>.log`.
+- O worker roda em segundo plano (`powershell -File scripts\<script>.ps1 ...`, janela oculta) e pode ser cancelado; o launcher continua utilizável.
+- Atalhos: `Ctrl+1..4` troca de aba, `Ctrl+Tab` alterna, `F5` atualiza o status, `Enter` na aba Início dispara **JOGAR** quando estiver pronto.
+
+Linha de comando do launcher:
+
+```
+Gow3Launcher.exe [--game <pasta>] [--tab 0..3] [--self-test [relatorio.txt]] [--version] [--help]
+  --game <pasta>   usa a pasta do jogo apenas nesta execução (não altera o launcher.ini)
+  --tab <0..3>     abre em Início (0), Preparação (1), Configurações (2) ou Log (3)
+  --self-test      roda os 59 testes sem interface e grava o relatório (padrão: %TEMP%\gow3-launcher-selftest.txt)
+```
+
+### Regras de detecção (o que o launcher aceita)
+
+- **Jogo localizado**: procura `EBOOT.ELF` (busca em largura até 4 níveis, ignorando `work`, `build`, `sdk`, `.venv`, `.git`, `scripts`, `tools`, `docs`, `logs`, `ps3_update`, `ps3_cache` etc.) e valida que é **ELF64 big-endian, `e_machine` 0x15 (PPU do PS3)**.
+- **Rejeita com mensagem clara**: `SELF` (`EBOOT.BIN` criptografado → sugere decriptar), **ELF x86-64/PS4** (remaster God of War III Remastered — não é o alvo).
+- `EBOOT.BIN` que já é um ELF é aceito normalmente.
+- **PARAM.SFO**: parser com limites verificados; TITLE_IDs reconhecidos: `BCUS98231` (América do Norte) e `BCES00533` (Europa). Outro TITLE_ID é aceito com **aviso** ("ID não reconhecido") — nenhum ID é inventado.
+- **VFS root**: pasta que contém `PS3_GAME` (layout padrão `<root>\PS3_GAME\USRDIR\EBOOT.ELF` → vfs `<root>`). Layout fora do padrão (ex.: `USRDIR` solto) gera aviso e o VFS é derivado do caminho do ELF, igual ao `derive_vfs_root` do runtime.
+- **JOGAR** só habilita quando: jogo localizado + `build\runtime\Gow3Recomp.exe` + `work\recomp\ppu_recomp.h`; se `work\lift-state.ini` existir, o SHA-256 do EBOOT.ELF atual precisa bater com o do lift.
+
+## Runtime
+
+`build\runtime\Gow3Recomp.exe <EBOOT.ELF> [vfs-root]`
+
+- Sem `vfs-root`: usa `PS3_VFS_ROOT` ou deriva a pasta acima de `PS3_GAME` a partir do caminho do ELF.
+- Variáveis: `GOW3_WIDTH`, `GOW3_HEIGHT` (padrão 1280×720), `PS3_TITLE` (padrão `God of War III`), `GOW3_ELF` (ELF quando não vem por argv).
+- O launcher inicia o runtime com o ambiente montado, sem janela de console, e redireciona stdout/stderr para `work\logs\runtime-<timestamp>.log`.
+- Código-fonte em `runtime/` (o mesmo do template do SDK, com `Gow3Recomp` e defaults de caminho). Ver `runtime/README.md`.
+
+Rodar direto no console:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_GAME\USRDIR\EBOOT.ELF -Width 1920 -Height 1080
+```
+
+---
+
+## Scripts
+
+Todos ficam em `scripts\`; os parâmetros e exemplos estão no cabeçalho de cada um:
+
+| Script | Para que serve | Parâmetros principais |
+|---|---|---|
+| `setup.ps1` | Baixa e verifica o SDK ps3recomp v0.20.0 (SHA-256 fixo), cria `.venv`, instala deps e testa imports | `-Force`, `-SkipVenv` |
+| `lift.ps1` | `ppu_loader` → `ppu_lifter --chunk-lines N --jobs N` → `gen_hle_nids --all` → (opcional) `extract_spu_images` → `build_spu_workloads --constructor`. Grava `work\lift-state.ini` | `-Elf`, `-GameDir`, `-FunctionsJson`, `-ChunkLines` (padrão 150000), `-Jobs`, `-NoSpu` |
+| `build-runtime.ps1` | CMake + Ninja + clang-cl → `build\runtime\Gow3Recomp.exe`; log em `work\logs\build-runtime.log` | `-BuildDir`, `-RecompDir`, `-SpuDir`, `-Config`, `-Jobs`, `-NoSpu`, `-Clean` |
+| `build-launcher.ps1` | Compila e linka `launcher\src\*.cpp` → `build\launcher\Gow3Launcher.exe` | `-Clean` |
+| `prepare.ps1` | Lift se `work\recomp\ppu_recomp.h` não existe (ou `-Relift`) + `build-runtime.ps1` | `-Elf`, `-Relift`, `-NoSpu`, `-Jobs` |
+| `build-all.ps1` | `prepare.ps1` + `build-launcher.ps1` | `-Elf`, `-Relift`, `-SkipLift`, `-NoSpu`, `-Jobs` |
+| `run.ps1` | Sem `-Runtime`: abre o launcher. Com `-Runtime`: roda o runtime no console | `-Runtime`, `-Elf`, `-VfsRoot`, `-Width`, `-Height` |
+| `decrypt-eboot.ps1` | Decripta `EBOOT.BIN` → `EBOOT.ELF` via `tools\decrypt_self.py` usando **o seu** arquivo de chaves | `-Keys` (obrigatório), `-EbootBin`, `-Out` |
+
+O `lift.ps1` procura o ELF nesta ordem: `-Elf` → `-GameDir` → `game\` → `game_dir` do `launcher.ini` → `launcher.ini` da raiz, aceitando `EBOOT.ELF`/`EBOOT.BIN` na raiz, em `USRDIR\` ou em `PS3_GAME\USRDIR\`.
+
+### Decriptação (opcional)
+
+O projeto **não inclui nem baixa chaves**. Se o seu dump só tem `EBOOT.BIN`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\decrypt-eboot.ps1 -Keys "C:\seu\scetool_keys.txt"
+# ou aponte direto:
+powershell -ExecutionPolicy Bypass -File scripts\decrypt-eboot.ps1 -Keys "C:\seu\scetool_keys.txt" -EbootBin "D:\dump\PS3_GAME\USRDIR\EBOOT.BIN" -Out "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF"
+```
+
+Também funciona com o `EBOOT.ELF` já extraído pelo RPCS3 (é o caminho recomendado).
+O launcher usa o mesmo script (aba **Preparação → Chaves… → Decriptar…**).
+
+---
+
+## Build manual (sem scripts)
+
+```powershell
+# runtime (exige work\recomp\ppu_recomp.h gerado pelo lift)
+cmake -S runtime -B build/runtime -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+  -DPS3RECOMP_DIR=sdk/ps3recomp -DRECOMP_DIR=work/recomp -DSPU_DIR=work/spu/lifted
+cmake --build build/runtime
+```
+
+O `clang-cl` precisa rodar dentro do ambiente MSVC (`vcvars64.bat` ou `env.bat` portátil) e os scripts já usam `/MD` (CRT dinâmico), porque o pacote MSVC portátil não traz `libcmt.lib`.
+Detalhes de toolchain em [`docs/build.md`](docs/build.md).
+
+## Documentação
+
+- [`docs/arquitetura.md`](docs/arquitetura.md) — componentes, fluxo de dados, decisões de projeto
+- [`docs/pipeline.md`](docs/pipeline.md) — o que cada ferramenta do ps3recomp faz e o que é gerado
+- [`docs/build.md`](docs/build.md) — toolchain, variáveis de ambiente, diagnóstico de problemas
+- [`docs/status-e-roadmap.md`](docs/status-e-roadmap.md) — o que foi verificado, o que falta para o GOW3 rodar e o que depende do dump
+- `sdk/ps3recomp/docs/` — documentação original do SDK (runtime, PPU/SPU, RSX, SPURS, HLE...)
+
+## Licenças e créditos
+
+- **ps3recomp** — MIT, sp00nznet (SDK em `sdk/ps3recomp`, runtime base, ferramentas de lift).
+- **tools/decrypt_self.py** — MIT, de sp00nznet/twistedmetal (sem chaves embutidas).
+- God of War III é marca e obra da Sony Interactive Entertainment / Santa Monica Studio. Este projeto não distribui nem contém qualquer material do jogo.

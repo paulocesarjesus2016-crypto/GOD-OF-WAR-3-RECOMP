@@ -1,0 +1,452 @@
+#include "selftest.h"
+#include "util.h"
+#include "sfo.h"
+#include "locate.h"
+#include "settings.h"
+#include "app.h"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Runner {
+    int passed = 0;
+    int failed = 0;
+    std::wstring lines;
+
+    void Check(bool cond, const std::wstring& name, const std::wstring& detail = L"")
+    {
+        if (cond) {
+            ++passed;
+            lines += L"[PASS] " + name + L"\n";
+        } else {
+            ++failed;
+            lines += L"[FAIL] " + name + (detail.empty() ? L"" : L" -- " + detail) + L"\n";
+        }
+    }
+};
+
+bool WriteBytes(const std::wstring& path, const std::vector<uint8_t>& data)
+{
+    if (!util::EnsureParentDir(path)) return false;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wr = 0;
+    BOOL ok = data.empty() ? TRUE : WriteFile(h, data.data(), (DWORD)data.size(), &wr, nullptr);
+    CloseHandle(h);
+    return ok && wr == data.size();
+}
+
+bool WriteAscii(const std::wstring& path, const std::string& text)
+{
+    return WriteBytes(path, std::vector<uint8_t>(text.begin(), text.end()));
+}
+
+void DeleteTree(const std::wstring& dir)
+{
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW(util::Join(dir, L"*").c_str(), &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            std::wstring p = util::Join(dir, fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) DeleteTree(p);
+            } else {
+                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(p.c_str());
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+// --- synthetic binaries ------------------------------------------------------
+
+std::vector<uint8_t> Ps3ElfHeader()
+{
+    std::vector<uint8_t> h(128, 0);
+    h[0] = 0x7F; h[1] = 'E'; h[2] = 'L'; h[3] = 'F';
+    h[4] = 2;            // ELFCLASS64
+    h[5] = 2;            // ELFDATA2MSB (big-endian)
+    h[6] = 1;            // EV_CURRENT
+    h[16] = 0; h[17] = 2;    // e_type ET_EXEC (BE)
+    h[18] = 0; h[19] = 0x15; // e_machine EM_PPC64 (BE 21)
+    return h;
+}
+
+std::vector<uint8_t> Ps4ElfHeader()
+{
+    std::vector<uint8_t> h(128, 0);
+    h[0] = 0x7F; h[1] = 'E'; h[2] = 'L'; h[3] = 'F';
+    h[4] = 2;            // ELFCLASS64
+    h[5] = 1;            // ELFDATA2LSB (little-endian)
+    h[6] = 1;
+    h[16] = 2; h[17] = 0;    // ET_EXEC (LE)
+    h[18] = 0x3E; h[19] = 0; // EM_X86_64 (LE)
+    return h;
+}
+
+std::vector<uint8_t> SelfHeader()
+{
+    std::vector<uint8_t> h(128, 0);
+    h[0] = 'S'; h[1] = 'C'; h[2] = 'E'; h[3] = 0;
+    return h;
+}
+
+// --- synthetic PARAM.SFO -------------------------------------------------------
+
+struct SfoField {
+    std::string key;
+    uint16_t fmt = 0x0204;
+    std::vector<uint8_t> data;
+    uint32_t maxlen = 0;
+};
+
+SfoField SfoStr(const char* key, const std::string& value, bool null_term = true)
+{
+    SfoField f;
+    f.key = key;
+    f.fmt = null_term ? 0x0204 : 0x0004;
+    f.data.assign(value.begin(), value.end());
+    if (null_term) f.data.push_back(0);
+    f.maxlen = (uint32_t)f.data.size();
+    return f;
+}
+
+SfoField SfoU32(const char* key, uint32_t v)
+{
+    SfoField f;
+    f.key = key;
+    f.fmt = 0x0404;
+    f.data = { (uint8_t)(v & 0xFF), (uint8_t)((v >> 8) & 0xFF), (uint8_t)((v >> 16) & 0xFF), (uint8_t)((v >> 24) & 0xFF) };
+    f.maxlen = 4;
+    return f;
+}
+
+void Put16(std::vector<uint8_t>& b, size_t off, uint16_t v)
+{
+    b[off] = (uint8_t)(v & 0xFF);
+    b[off + 1] = (uint8_t)((v >> 8) & 0xFF);
+}
+
+void Put32(std::vector<uint8_t>& b, size_t off, uint32_t v)
+{
+    b[off] = (uint8_t)(v & 0xFF);
+    b[off + 1] = (uint8_t)((v >> 8) & 0xFF);
+    b[off + 2] = (uint8_t)((v >> 16) & 0xFF);
+    b[off + 3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+std::vector<uint8_t> BuildSfo(const std::vector<SfoField>& fields)
+{
+    const size_t n = fields.size();
+    const size_t key_start = 20 + 16 * n;
+    std::string key_table;
+    std::vector<uint16_t> key_offs;
+    for (const auto& f : fields) {
+        key_offs.push_back((uint16_t)key_table.size());
+        key_table += f.key;
+        key_table.push_back('\0');
+    }
+    size_t data_start = key_start + key_table.size();
+    data_start = (data_start + 3) & ~size_t(3);
+
+    std::vector<uint8_t> data_table;
+    std::vector<uint32_t> data_offs;
+    for (const auto& f : fields) {
+        while (data_table.size() % 4 != 0) data_table.push_back(0);
+        data_offs.push_back((uint32_t)data_table.size());
+        data_table.insert(data_table.end(), f.data.begin(), f.data.end());
+        while (data_table.size() % 4 != 0) data_table.push_back(0);
+    }
+
+    std::vector<uint8_t> out(data_start + data_table.size(), 0);
+    out[0] = 0; out[1] = 'P'; out[2] = 'S'; out[3] = 'F';
+    Put32(out, 4, 0x00000101);
+    Put32(out, 8, (uint32_t)key_start);
+    Put32(out, 12, (uint32_t)data_start);
+    Put32(out, 16, (uint32_t)n);
+    for (size_t i = 0; i < n; ++i) {
+        size_t e = 20 + 16 * i;
+        Put16(out, e + 0, key_offs[i]);
+        Put16(out, e + 2, fields[i].fmt);
+        Put32(out, e + 4, (uint32_t)fields[i].data.size());
+        Put32(out, e + 8, fields[i].maxlen);
+        Put32(out, e + 12, data_offs[i]);
+    }
+    memcpy(out.data() + key_start, key_table.data(), key_table.size());
+    memcpy(out.data() + data_start, data_table.data(), data_table.size());
+    return out;
+}
+
+std::vector<uint8_t> GotSfo(const std::string& title_id)
+{
+    return BuildSfo({
+        SfoStr("TITLE", "God of War III"),
+        SfoStr("TITLE_ID", title_id),
+        SfoStr("VERSION", "01.00"),
+        SfoStr("APP_VER", "01.00"),
+        SfoStr("CATEGORY", "DG"),
+        SfoStr("PS3_SYSTEM_VER", "04.0000"),
+        SfoU32("PARENTAL_LEVEL", 5),
+        SfoU32("ATTRIBUTE", 0),
+    });
+}
+
+bool EndsWithNoCase(const std::wstring& s, const std::wstring& suffix)
+{
+    if (s.size() < suffix.size()) return false;
+    return util::EqualsNoCase(s.substr(s.size() - suffix.size()), suffix);
+}
+
+bool Contains(const std::wstring& s, const std::wstring& needle)
+{
+    return s.find(needle) != std::wstring::npos;
+}
+
+}  // namespace
+
+int RunLauncherSelfTest(const std::wstring& report_path)
+{
+    Runner R;
+    std::wstring temp = util::Join(util::GetEnvVar(L"TEMP"), util::Format(L"gow3-selftest-%lu-%lu",
+                                (unsigned long)GetCurrentProcessId(), (unsigned long)util::TickNow()));
+
+    // --- quoting and hashing -------------------------------------------------
+    R.Check(util::QuoteArg(L"simple") == L"simple", L"QuoteArg sem espacos nao altera");
+    R.Check(util::QuoteArg(L"C:\\God of War III\\EBOOT.ELF") == L"\"C:\\God of War III\\EBOOT.ELF\"", L"QuoteArg com espacos");
+    R.Check(util::QuoteArg(L"C:\\dir with space\\") == L"\"C:\\dir with space\\\\\"", L"QuoteArg barra final antes da aspa",
+            util::QuoteArg(L"C:\\dir with space\\"));
+    {
+        const uint8_t abc[3] = { 'a', 'b', 'c' };
+        std::wstring h = util::Sha256Bytes(abc, 3);
+        R.Check(h == L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", L"SHA-256 de \"abc\"", h);
+        std::wstring f = util::Join(temp, L"abc.txt");
+        WriteBytes(f, { 'a', 'b', 'c' });
+        R.Check(util::Sha256File(f) == h, L"SHA-256 de arquivo == SHA-256 de bytes");
+    }
+
+    // --- PARAM.SFO -------------------------------------------------------------
+    {
+        SfoInfo info;
+        std::vector<uint8_t> sfo = GotSfo("BCUS98231");
+        R.Check(ParseSfo(sfo, info) && info.valid, L"SFO valido (BCUS98231) parseia");
+        R.Check(info.title == L"God of War III", L"SFO TITLE", info.title);
+        R.Check(info.title_id == L"BCUS98231", L"SFO TITLE_ID", info.title_id);
+        R.Check(info.app_ver == L"01.00" && info.category == L"DG", L"SFO APP_VER/CATEGORY");
+        R.Check(info.fields["PARENTAL_LEVEL"] == L"5", L"SFO inteiro u32 (PARENTAL_LEVEL=5)", info.fields["PARENTAL_LEVEL"]);
+        R.Check(IsKnownGotTitleId(info.title_id) && !info.region.empty(), L"SFO TITLE_ID conhecido (BCUS98231)");
+
+        SfoInfo eu;
+        R.Check(ParseSfo(GotSfo("BCES00533"), eu) && IsKnownGotTitleId(eu.title_id) && Contains(eu.region, L"Europa"),
+                L"SFO TITLE_ID conhecido (BCES00533 / Europa)");
+
+        SfoInfo unk;
+        R.Check(ParseSfo(GotSfo("BCXX99999"), unk) && unk.valid && !IsKnownGotTitleId(unk.title_id),
+                L"SFO TITLE_ID desconhecido continua valido, mas nao e conhecido");
+
+        std::vector<uint8_t> bad = sfo;
+        bad[1] = 'X';
+        SfoInfo i1;
+        R.Check(!ParseSfo(bad, i1) && !i1.error.empty(), L"SFO magic invalido e rejeitado");
+
+        SfoInfo i2;
+        R.Check(!ParseSfo(std::vector<uint8_t>(sfo.begin(), sfo.begin() + 12), i2), L"SFO truncado e rejeitado");
+
+        std::vector<uint8_t> oob = sfo;
+        Put32(oob, 20 + 12, 0xFFFF);   // first entry's data offset past EOF
+        SfoInfo i3;
+        R.Check(!ParseSfo(oob, i3) && Contains(util::Utf8ToWide(i3.error), L"limites"), L"SFO offset fora dos limites e rejeitado",
+                util::Utf8ToWide(i3.error));
+
+        std::vector<uint8_t> no_null = BuildSfo({ SfoStr("TITLE", "God of War III", false), SfoStr("TITLE_ID", "BCUS98231", false) });
+        SfoInfo i4;
+        R.Check(ParseSfo(no_null, i4) && i4.title == L"God of War III", L"SFO formato 0x0004 (sem NUL)");
+    }
+
+    // --- settings INI -------------------------------------------------------------
+    {
+        std::wstring ini = util::Join(temp, L"cfg\\launcher.ini");
+        Settings s;
+        s.game_dir = L"D:\\Jogos\\God of War III — Ação\\PS3_GAME";
+        s.elf_override = L"";
+        s.keys_path = L"C:\\chaves\\scetool keys.txt";
+        s.width = 1920;
+        s.height = 1080;
+        R.Check(SaveSettings(ini, s), L"Settings grava launcher.ini");
+        Settings l = LoadSettings(ini, L"C:\\fallback");
+        R.Check(l.game_dir == s.game_dir, L"Settings round-trip game_dir (Unicode/espacos)", l.game_dir);
+        R.Check(l.keys_path == s.keys_path, L"Settings round-trip keys_path", l.keys_path);
+        R.Check(l.width == 1920 && l.height == 1080, L"Settings round-trip resolucao");
+        R.Check(l.elf_override.empty(), L"Settings round-trip override vazio");
+
+        std::wstring manual = util::Join(temp, L"cfg\\manual.ini");
+        WriteAscii(manual, "# comentario\r\n[secao]\r\n  Width = 1600 \r\nunknown_key=abc\r\nheight=900\r\n");
+        std::map<std::wstring, std::wstring> kv;
+        LoadKeyValues(manual, kv);
+        R.Check(kv[L"width"] == L"1600" && kv[L"height"] == L"900", L"LoadKeyValues: comentario, secao, espacos e chaves minusculas");
+
+        Settings def = LoadSettings(util::Join(temp, L"nao_existe.ini"), L"C:\\proj");
+        R.Check(def.game_dir == L"C:\\proj\\game" && def.width == 1280 && def.height == 720, L"Settings default: <root>\\game, 1280x720");
+    }
+
+    // --- game location --------------------------------------------------------------
+    std::wstring stdRoot = util::Join(temp, L"std");
+    std::wstring stdGame = util::Join(stdRoot, L"PS3_GAME");
+    std::wstring stdElf = util::Join(stdGame, L"USRDIR\\EBOOT.ELF");
+    WriteBytes(stdElf, Ps3ElfHeader());
+    WriteBytes(util::Join(stdGame, L"PARAM.SFO"), GotSfo("BCUS98231"));
+    std::wstring stdSha = util::Sha256File(stdElf);
+    {
+        GameLocation loc;
+        R.Check(LocateGame(stdRoot, loc) && loc.ok, L"LocateGame: layout padrao (PS3_GAME\\USRDIR\\EBOOT.ELF)", loc.problem);
+        R.Check(util::EqualsNoCase(loc.elf_path, stdElf), L"LocateGame: elf_path", loc.elf_path);
+        R.Check(util::EqualsNoCase(loc.ps3_game_dir, stdGame), L"LocateGame: ps3_game_dir", loc.ps3_game_dir);
+        R.Check(util::EqualsNoCase(loc.vfs_root, stdRoot), L"LocateGame: vfs_root == pasta que contem PS3_GAME", loc.vfs_root);
+        R.Check(loc.sfo.valid && loc.known_title && loc.title == L"God of War III", L"LocateGame: PARAM.SFO lido (titulo/TITLE_ID conhecido)");
+        R.Check(loc.warning.empty(), L"LocateGame: sem avisos no layout padrao", loc.warning);
+        R.Check(loc.standard_layout, L"LocateGame: standard_layout");
+        R.Check(loc.sha256 == stdSha && !stdSha.empty(), L"LocateGame: SHA-256 do ELF");
+
+        GameLocation l2, l3, l4;
+        R.Check(LocateGame(stdGame, l2) && l2.ok && util::EqualsNoCase(l2.elf_path, stdElf), L"LocateGame: selecionando PS3_GAME");
+        R.Check(LocateGame(util::Join(stdGame, L"USRDIR"), l3) && l3.ok && util::EqualsNoCase(l3.vfs_root, stdRoot), L"LocateGame: selecionando USRDIR");
+        R.Check(LocateGame(stdElf, l4) && l4.ok && util::EqualsNoCase(l4.vfs_root, stdRoot), L"LocateGame: selecionando o proprio EBOOT.ELF");
+    }
+
+    std::wstring selfRoot = util::Join(temp, L"self");
+    WriteBytes(util::Join(selfRoot, L"PS3_GAME\\USRDIR\\EBOOT.BIN"), SelfHeader());
+    WriteBytes(util::Join(selfRoot, L"PS3_GAME\\PARAM.SFO"), GotSfo("BCES00533"));
+    {
+        GameLocation loc;
+        R.Check(!LocateGame(selfRoot, loc) && !loc.ok, L"LocateGame: EBOOT.BIN SELF nao e usado como ELF");
+        R.Check(loc.needs_decrypt, L"LocateGame: SELF marca needs_decrypt");
+        R.Check(Contains(loc.problem, L"SELF"), L"LocateGame: mensagem explica SELF", loc.problem);
+        R.Check(!loc.bin_path.empty() && loc.elf_path.empty(), L"LocateGame: bin_path preenchido, elf_path vazio");
+        R.Check(util::EqualsNoCase(loc.vfs_root, selfRoot) && loc.title_id == L"BCES00533", L"LocateGame: layout/SFO derivados do BIN");
+    }
+
+    std::wstring binElfRoot = util::Join(temp, L"binelf");
+    WriteBytes(util::Join(binElfRoot, L"PS3_GAME\\USRDIR\\EBOOT.BIN"), Ps3ElfHeader());
+    WriteBytes(util::Join(binElfRoot, L"PS3_GAME\\PARAM.SFO"), GotSfo("BCUS98231"));
+    {
+        GameLocation loc;
+        R.Check(LocateGame(binElfRoot, loc) && loc.ok && EndsWithNoCase(loc.elf_path, L"EBOOT.BIN"), L"LocateGame: EBOOT.BIN que ja e ELF e aceito");
+    }
+
+    std::wstring ps4Root = util::Join(temp, L"ps4");
+    WriteBytes(util::Join(ps4Root, L"PS3_GAME\\USRDIR\\EBOOT.ELF"), Ps4ElfHeader());
+    WriteBytes(util::Join(ps4Root, L"PS3_GAME\\PARAM.SFO"), GotSfo("BCUS98231"));
+    {
+        GameLocation loc;
+        R.Check(!LocateGame(ps4Root, loc) && !loc.ok && !loc.needs_decrypt, L"LocateGame: ELF x86-64 (PS4) e rejeitado");
+        R.Check(Contains(loc.problem, L"PS4") || Contains(loc.problem, L"x86-64"), L"LocateGame: mensagem identifica ELF x86-64/PS4", loc.problem);
+    }
+
+    std::wstring unkRoot = util::Join(temp, L"unk");
+    WriteBytes(util::Join(unkRoot, L"PS3_GAME\\USRDIR\\EBOOT.ELF"), Ps3ElfHeader());
+    WriteBytes(util::Join(unkRoot, L"PS3_GAME\\PARAM.SFO"), GotSfo("BCXX99999"));
+    {
+        GameLocation loc;
+        R.Check(LocateGame(unkRoot, loc) && loc.ok && loc.sfo.valid, L"LocateGame: TITLE_ID desconhecido continua aceito");
+        R.Check(!loc.known_title && Contains(loc.warning, L"BCXX99999"), L"LocateGame: aviso para TITLE_ID desconhecido", loc.warning);
+    }
+
+    std::wstring noSfoRoot = util::Join(temp, L"nosfo");
+    WriteBytes(util::Join(noSfoRoot, L"USRDIR\\EBOOT.ELF"), Ps3ElfHeader());
+    {
+        GameLocation loc;
+        R.Check(LocateGame(noSfoRoot, loc) && loc.ok && !loc.standard_layout, L"LocateGame: layout sem PS3_GAME ainda localiza o ELF");
+        R.Check(Contains(loc.warning, L"PARAM.SFO") && Contains(loc.warning, L"PS3_GAME"), L"LocateGame: avisos de PARAM.SFO ausente e layout", loc.warning);
+    }
+    {
+        GameLocation loc;
+        R.Check(!LocateGame(util::Join(temp, L"nao-existe"), loc) && Contains(loc.problem, L"não encontrada"), L"LocateGame: pasta inexistente tem mensagem clara", loc.problem);
+    }
+
+    // --- runtime status + AppState::CanPlay ---------------------------------------------
+    {
+        std::wstring proj = util::Join(temp, L"proj");
+        std::wstring exe = util::Join(proj, L"build\\runtime\\Gow3Recomp.exe");
+        WriteBytes(exe, { 0x4D, 0x5A, 0, 0 });
+        WriteAscii(util::Join(proj, L"work\\recomp\\ppu_recomp.h"), "// header\n");
+        WriteAscii(util::Join(proj, L"work\\recomp\\ppu_recomp_000_p00.cpp"), "// chunk\n");
+        WriteAscii(util::Join(proj, L"work\\lift-state.ini"),
+                   "version=1\nelf=game/PS3_GAME/USRDIR/EBOOT.ELF\nelf_sha256=" + util::WideToUtf8(stdSha) +
+                   "\nppu_chunks=1\nspu_images=0\nfinished_utc=2026-12-31T12:00:00Z\nelapsed_seconds=42\n");
+
+        RuntimeStatus st = QueryRuntimeStatus(proj, stdSha);
+        R.Check(st.runtime_exe && st.lift_header && st.ppu_sources == 1, L"QueryRuntimeStatus: exe, header e 1 fonte PPU");
+        R.Check(st.lift.present && st.lift.ppu_chunks == 1 && st.lift.elapsed_seconds == 42, L"QueryRuntimeStatus: lift-state.ini lido");
+        R.Check(st.lift_matches, L"QueryRuntimeStatus: hash do lift confere");
+        R.Check(!QueryRuntimeStatus(proj, L"0000").lift_matches, L"QueryRuntimeStatus: hash diferente nao confere");
+
+        AppState app;
+        app.root = proj;
+        app.ini_path = util::Join(proj, L"launcher.ini");
+        app.logs_dir = util::Join(proj, L"work\\logs");
+        app.settings.game_dir = stdRoot;
+        app.settings.width = 1280;
+        app.settings.height = 720;
+        app.Refresh();
+        std::wstring why;
+        R.Check(app.loc.ok && app.CanPlay(&why), L"AppState: pronto para jogar com jogo + lift + runtime", why);
+
+        app.settings.elf_override = util::Join(ps4Root, L"PS3_GAME\\USRDIR\\EBOOT.ELF");
+        app.Refresh();
+        R.Check(!app.CanPlay(&why) && !why.empty(), L"AppState: override PS4 impede jogar", why);
+        R.Check(app.Preconditions(&why) == false && (Contains(why, L"PS4") || Contains(why, L"x86-64") || Contains(why, L"PNG") || Contains(why, L"não serve")),
+                L"AppState: motivo do override invalido", why);
+
+        app.settings.elf_override.clear();
+        WriteAscii(util::Join(proj, L"work\\lift-state.ini"),
+                   "version=1\nelf_sha256=ffff\nppu_chunks=1\nspu_images=0\n");
+        app.Refresh();
+        R.Check(!app.CanPlay(&why) && Contains(why, L"SHA-256"), L"AppState: lift de outro ELF impede jogar", why);
+
+        std::wstring runErr;
+        R.Check(!app.LaunchRuntime(runErr) && !runErr.empty(), L"AppState: LaunchRuntime recusa com pre-condicao falha", runErr);
+    }
+
+    // --- log tail ------------------------------------------------------------------
+    {
+        std::wstring log = util::Join(temp, L"tail.log");
+        std::string text;
+        for (int i = 1; i <= 200; ++i) text += "line " + std::to_string(i) + "\r\n";
+        text += "ação concluída\r\n";
+        WriteAscii(log, text);
+        std::wstring tail = util::ReadTailText(log, 3);
+        R.Check(Contains(tail, L"ação concluída"), L"ReadTailText: UTF-8 preservado", tail);
+        R.Check(Contains(tail, L"line 200") && !Contains(tail, L"line 197"), L"ReadTailText: somente as ultimas linhas", tail);
+    }
+
+    // --- report + cleanup ------------------------------------------------------------
+    std::wstring report = report_path.empty()
+        ? util::Join(util::GetEnvVar(L"TEMP"), L"gow3-launcher-selftest.txt")
+        : report_path;
+    std::wstring summary = util::Format(L"\nResumo: %d passaram, %d falharam\n", R.passed, R.failed);
+    std::wstring full = L"gow3-recomp launcher -- self-test\n" + R.lines + summary;
+    util::WriteFileText(report, util::WideToUtf8(full));
+    DeleteTree(temp);
+
+    // Also echo to an attached console (self-test is usually run from a terminal).
+    HANDLE hOut = INVALID_HANDLE_VALUE;
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        hOut = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    if (hOut != INVALID_HANDLE_VALUE) {
+        std::string utf8 = "\r\n" + util::WideToUtf8(full);
+        DWORD wr = 0;
+        WriteFile(hOut, utf8.data(), (DWORD)utf8.size(), &wr, nullptr);
+        CloseHandle(hOut);
+        FreeConsole();
+    } else if (!report_path.empty()) {
+        // No console: nothing else to do, the report file has the details.
+    }
+    return R.failed == 0 ? 0 : 1;
+}

@@ -1,0 +1,84 @@
+#include "settings.h"
+#include <cstdlib>
+
+bool LoadKeyValues(const std::wstring& path, std::map<std::wstring, std::wstring>& out)
+{
+    out.clear();
+    std::vector<uint8_t> bytes;
+    if (!util::ReadFileBytes(path, bytes, 4u * 1024u * 1024u)) return false;
+    std::wstring text = util::DecodeText(std::string((const char*)bytes.data(), bytes.size()));
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find(L'\n', pos);
+        std::wstring line = text.substr(pos, nl == std::wstring::npos ? std::wstring::npos : nl - pos);
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        pos = (nl == std::wstring::npos) ? text.size() + 1 : nl + 1;
+
+        std::wstring t = util::Trim(line);
+        if (t.empty() || t[0] == L'#' || t[0] == L';' || t[0] == L'[') continue;
+        size_t eq = t.find(L'=');
+        if (eq == std::wstring::npos) continue;
+        std::wstring key = util::Lower(util::Trim(t.substr(0, eq)));
+        std::wstring val = util::Trim(t.substr(eq + 1));
+        if (!key.empty()) out[key] = val;
+    }
+    return true;
+}
+
+static std::wstring CleanValue(std::wstring v)
+{
+    for (auto& c : v) {
+        if (c == L'\r' || c == L'\n') c = L' ';
+    }
+    return util::Trim(v);
+}
+
+bool SaveKeyValues(const std::wstring& path, const std::vector<std::pair<std::wstring, std::wstring>>& items)
+{
+    std::string text;
+    text += "# gow3-recomp launcher -- gerado automaticamente\r\n";
+    for (const auto& kv : items) {
+        text += util::WideToUtf8(kv.first);
+        text += "=";
+        text += util::WideToUtf8(CleanValue(kv.second));
+        text += "\r\n";
+    }
+    return util::WriteFileText(path, text);
+}
+
+Settings LoadSettings(const std::wstring& path, const std::wstring& root)
+{
+    Settings s;
+    s.game_dir = util::Join(root, L"game");
+    s.width = 1280;
+    s.height = 720;
+
+    std::map<std::wstring, std::wstring> kv;
+    if (!LoadKeyValues(path, kv)) return s;
+
+    auto get = [&](const wchar_t* k) -> std::wstring {
+        auto it = kv.find(k);
+        return it == kv.end() ? std::wstring() : it->second;
+    };
+    std::wstring g = get(L"game_dir");
+    if (!g.empty()) s.game_dir = g;
+    s.elf_override = get(L"elf_override");
+    s.keys_path = get(L"keys_path");
+    int w = _wtoi(get(L"width").c_str());
+    int h = _wtoi(get(L"height").c_str());
+    if (w >= 320 && w <= 7680) s.width = w;
+    if (h >= 240 && h <= 4320) s.height = h;
+    return s;
+}
+
+bool SaveSettings(const std::wstring& path, const Settings& s)
+{
+    std::vector<std::pair<std::wstring, std::wstring>> items = {
+        { L"game_dir", s.game_dir },
+        { L"elf_override", s.elf_override },
+        { L"keys_path", s.keys_path },
+        { L"width", std::to_wstring(s.width) },
+        { L"height", std::to_wstring(s.height) },
+    };
+    return SaveKeyValues(path, items);
+}

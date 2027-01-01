@@ -1,0 +1,427 @@
+#include "app.h"
+#include <vector>
+#include <utility>
+
+namespace {
+
+HANDLE CreateInheritableLog(const std::wstring& path)
+{
+    util::EnsureParentDir(path);
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    return CreateFileW(path.c_str(), GENERIC_WRITE,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+HANDLE OpenInheritableNul()
+{
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    return CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+// Merges overrides into the current process environment (case-insensitive
+// names) and returns a CREATE_UNICODE_ENVIRONMENT block.
+std::vector<wchar_t> BuildEnvironment(const std::vector<std::pair<std::wstring, std::wstring>>& overrides)
+{
+    std::vector<std::wstring> entries;
+    LPWCH env = GetEnvironmentStringsW();
+    if (env) {
+        for (const wchar_t* p = env; *p; p += wcslen(p) + 1) {
+            std::wstring e(p);
+            size_t eq = e.find(L'=');
+            if (eq == std::wstring::npos) continue;
+            std::wstring name = e.substr(0, eq);
+            bool over = false;
+            for (const auto& o : overrides) {
+                if (util::EqualsNoCase(name, o.first)) { over = true; break; }
+            }
+            if (!over) entries.push_back(e);
+        }
+        FreeEnvironmentStringsW(env);
+    }
+    for (const auto& o : overrides) entries.push_back(o.first + L"=" + o.second);
+    std::vector<wchar_t> block;
+    for (const auto& e : entries) {
+        block.insert(block.end(), e.begin(), e.end());
+        block.push_back(L'\0');
+    }
+    block.push_back(L'\0');
+    return block;
+}
+
+bool SpawnLogged(const std::wstring& application, std::wstring& cmdline, const std::wstring& cwd,
+                 const std::wstring& log_path, const wchar_t* env_block, DWORD flags,
+                 PROCESS_INFORMATION& pi, std::wstring& err)
+{
+    HANDLE hLog = CreateInheritableLog(log_path);
+    if (hLog == INVALID_HANDLE_VALUE) {
+        err = util::Format(L"Não foi possível criar o log \"%s\" (erro %lu).", log_path.c_str(), (unsigned long)GetLastError());
+        return false;
+    }
+    HANDLE hNul = OpenInheritableNul();
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hLog;
+    si.hStdError = hLog;
+    si.hStdInput = hNul;
+
+    std::vector<wchar_t> cmd(cmdline.begin(), cmdline.end());
+    cmd.push_back(L'\0');
+    BOOL ok = CreateProcessW(application.empty() ? nullptr : application.c_str(), cmd.data(),
+                             nullptr, nullptr, TRUE, flags, const_cast<wchar_t*>(env_block), cwd.c_str(), &si, &pi);
+    DWORD e = GetLastError();
+    CloseHandle(hLog);
+    if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+    if (!ok) {
+        err = util::Format(L"Falha ao iniciar o processo (erro %lu).", (unsigned long)e);
+        return false;
+    }
+    return true;
+}
+
+std::wstring SystemExe(const wchar_t* relative)
+{
+    wchar_t buf[MAX_PATH];
+    UINT n = GetSystemDirectoryW(buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return relative;
+    return util::Join(std::wstring(buf, n), relative);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// state
+// ---------------------------------------------------------------------------
+
+bool AppState::Init(std::wstring& err)
+{
+    err.clear();
+    root = util::ProjectRoot();
+    ini_path = util::Join(util::ExeDir(), L"launcher.ini");
+    logs_dir = util::Join(util::Join(root, L"work"), L"logs");
+    util::EnsureDir(logs_dir);
+    settings = LoadSettings(ini_path, root);
+    Refresh();
+    return true;
+}
+
+void AppState::SaveSettingsFile()
+{
+    util::EnsureParentDir(ini_path);
+    SaveSettings(ini_path, settings);
+}
+
+void AppState::Refresh()
+{
+    std::wstring input = settings.game_dir;
+    if (!settings.elf_override.empty()) input = settings.elf_override;
+    GameLocation l;
+    LocateGame(input, l);
+    loc = l;
+    status = QueryRuntimeStatus(root, loc.ok ? loc.sha256 : L"");
+}
+
+void AppState::SetGameDir(const std::wstring& dir)
+{
+    settings.game_dir = util::FullPath(util::Trim(dir));
+    settings.elf_override.clear();
+    SaveSettingsFile();
+    Refresh();
+}
+
+void AppState::SetElfOverride(const std::wstring& elf)
+{
+    settings.elf_override = elf.empty() ? L"" : util::FullPath(elf);
+    SaveSettingsFile();
+    Refresh();
+}
+
+void AppState::SetKeysPath(const std::wstring& keys)
+{
+    settings.keys_path = keys.empty() ? L"" : util::FullPath(keys);
+    SaveSettingsFile();
+}
+
+void AppState::SetResolution(int w, int h)
+{
+    if (w < 320 || w > 7680 || h < 240 || h > 4320) return;
+    settings.width = w;
+    settings.height = h;
+    SaveSettingsFile();
+}
+
+bool AppState::Preconditions(std::wstring* why) const
+{
+    std::wstring w;
+    if (!loc.ok) {
+        w = loc.needs_decrypt ? L"EBOOT.BIN criptografado — decripte na aba Preparação."
+                              : (loc.problem.empty() ? L"Jogo não localizado." : loc.problem);
+    } else if (!status.runtime_exe) {
+        w = L"Runtime não compilado (build\\runtime\\Gow3Recomp.exe). Use a aba Preparação.";
+    } else if (!status.lift_header) {
+        w = L"Lift ausente (work\\recomp\\ppu_recomp.h). Use a aba Preparação.";
+    } else if (status.lift.present && !status.lift_matches) {
+        w = L"O lift em work\\recomp foi gerado para outro EBOOT.ELF (SHA-256 diferente). Refaça o lift.";
+    }
+    if (why) *why = w;
+    return w.empty();
+}
+
+bool AppState::CanPlay(std::wstring* why) const
+{
+    if (!Preconditions(why)) return false;
+    if (WorkerActive()) { if (why) *why = L"Preparação em andamento — aguarde terminar."; return false; }
+    if (RuntimeActive()) { if (why) *why = L"O jogo já está em execução."; return false; }
+    return true;
+}
+
+std::wstring AppState::RuntimeExePath() const
+{
+    return util::Join(root, L"build\\runtime\\Gow3Recomp.exe");
+}
+
+bool AppState::LaunchRuntime(std::wstring& err)
+{
+    err.clear();
+    std::wstring why;
+    if (!Preconditions(&why)) { err = why; return false; }
+    if (WorkerActive()) { err = L"Aguarde a preparação terminar (ou cancele)."; return false; }
+    if (RuntimeActive()) { err = L"O jogo já está em execução."; return false; }
+
+    std::wstring exe = RuntimeExePath();
+    std::wstring cmd = util::QuoteArg(exe) + L" " + util::QuoteArg(loc.elf_path) + L" " + util::QuoteArg(loc.vfs_root);
+    std::wstring log = util::Join(logs_dir, L"runtime-" + util::TimestampCompact() + L".log");
+
+    std::vector<std::pair<std::wstring, std::wstring>> overrides = {
+        { L"GOW3_WIDTH", std::to_wstring(settings.width) },
+        { L"GOW3_HEIGHT", std::to_wstring(settings.height) },
+        { L"PS3_TITLE", L"God of War III" },
+        { L"PS3_VFS_ROOT", loc.vfs_root },
+        { L"GOW3_ELF", loc.elf_path },
+    };
+    std::vector<wchar_t> env = BuildEnvironment(overrides);
+
+    PROCESS_INFORMATION pi{};
+    if (!SpawnLogged(exe, cmd, util::Parent(exe), log, env.data(),
+                     CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, pi, err)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    runtime_proc = pi.hProcess;
+    runtime_pid = pi.dwProcessId;
+    runtime_start_tick = util::TickNow();
+    runtime_exit_code = 0;
+    runtime_log = log;
+    log_scroll = 0;
+    return true;
+}
+
+std::wstring AppState::WorkerLabel(WorkerKind k)
+{
+    switch (k) {
+        case WorkerKind::Lifter:       return L"Lift PPU + SPU";
+        case WorkerKind::RuntimeBuild: return L"Compilação do runtime";
+        case WorkerKind::PrepareAll:   return L"Preparação completa";
+        case WorkerKind::Decrypt:      return L"Decriptação do EBOOT.BIN";
+        default:                       return L"";
+    }
+}
+
+std::wstring AppState::WorkerScript(WorkerKind k)
+{
+    switch (k) {
+        case WorkerKind::Lifter:       return L"lift.ps1";
+        case WorkerKind::RuntimeBuild: return L"build-runtime.ps1";
+        case WorkerKind::PrepareAll:   return L"prepare.ps1";
+        case WorkerKind::Decrypt:      return L"decrypt-eboot.ps1";
+        default:                       return L"";
+    }
+}
+
+bool AppState::StartWorker(WorkerKind kind, std::wstring& err)
+{
+    err.clear();
+    if (WorkerActive()) { err = L"Já existe uma tarefa em andamento."; return false; }
+    if (RuntimeActive()) { err = L"Feche o jogo antes de preparar."; return false; }
+
+    std::wstring script_dir = util::Join(root, L"scripts");
+    std::wstring script, args, log_name;
+    switch (kind) {
+        case WorkerKind::Lifter:
+            if (!loc.ok) { err = L"Localize o EBOOT.ELF antes do lift."; return false; }
+            script = util::Join(script_dir, L"lift.ps1");
+            args = L" -Elf " + util::QuoteArg(loc.elf_path);
+            log_name = L"launcher-lift.log";
+            break;
+        case WorkerKind::RuntimeBuild:
+            if (!status.lift_header) { err = L"Faça o lift primeiro (work\\recomp\\ppu_recomp.h ausente)."; return false; }
+            script = util::Join(script_dir, L"build-runtime.ps1");
+            log_name = L"launcher-build.log";
+            break;
+        case WorkerKind::PrepareAll:
+            if (!loc.ok) { err = L"Localize o EBOOT.ELF antes de preparar."; return false; }
+            script = util::Join(script_dir, L"prepare.ps1");
+            args = L" -Elf " + util::QuoteArg(loc.elf_path);
+            if (status.lift_header && status.lift.present && !status.lift_matches) args += L" -Relift";
+            log_name = L"launcher-prepare.log";
+            break;
+        case WorkerKind::Decrypt: {
+            if (loc.bin_path.empty()) { err = L"Nenhum EBOOT.BIN encontrado para decriptar."; return false; }
+            if (loc.ok) { err = L"O EBOOT.ELF já está pronto — não é preciso decriptar."; return false; }
+            if (settings.keys_path.empty() || !util::FileExists(settings.keys_path)) {
+                err = L"Escolha o arquivo de chaves (formato scetool) nas Configurações.";
+                return false;
+            }
+            script = util::Join(script_dir, L"decrypt-eboot.ps1");
+            std::wstring out_elf = util::Join(util::Parent(loc.bin_path), L"EBOOT.ELF");
+            args = L" -Keys " + util::QuoteArg(settings.keys_path) +
+                   L" -EbootBin " + util::QuoteArg(loc.bin_path) +
+                   L" -Out " + util::QuoteArg(out_elf);
+            log_name = L"launcher-decrypt.log";
+            break;
+        }
+        default:
+            err = L"Tarefa inválida.";
+            return false;
+    }
+    if (!util::FileExists(script)) {
+        err = util::Format(L"Script ausente: %s", script.c_str());
+        return false;
+    }
+
+    std::wstring powershell = SystemExe(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    if (!util::FileExists(powershell)) powershell = L"powershell.exe";
+    std::wstring cmd = util::QuoteArg(powershell) +
+                       L" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
+                       util::QuoteArg(script) + args;
+    std::wstring log = util::Join(logs_dir, log_name);
+
+    PROCESS_INFORMATION pi{};
+    if (!SpawnLogged(powershell, cmd, root, log, nullptr, CREATE_NO_WINDOW, pi, err)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    worker = kind;
+    worker_proc = pi.hProcess;
+    worker_pid = pi.dwProcessId;
+    worker_start_tick = util::TickNow();
+    worker_exit_code = 0;
+    worker_log = log;
+    worker_title = WorkerLabel(kind);
+    log_scroll = 0;
+    return true;
+}
+
+void AppState::CancelWorker()
+{
+    if (!WorkerActive() || !worker_proc) return;
+    std::wstring taskkill = SystemExe(L"taskkill.exe");
+    if (!util::FileExists(taskkill)) taskkill = L"taskkill.exe";
+    std::wstring cmd = util::QuoteArg(taskkill) + L" /PID " + std::to_wstring(worker_pid) + L" /T /F";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(taskkill.find(L'\\') != std::wstring::npos ? taskkill.c_str() : nullptr, buf.data(),
+                       nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (worker_proc) WaitForSingleObject(worker_proc, 3000);
+    Poll();
+    ShowToast(L"Preparação cancelada.");
+}
+
+void AppState::Poll()
+{
+    if (worker_proc && WaitForSingleObject(worker_proc, 0) == WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(worker_proc, &code);
+        CloseHandle(worker_proc);
+        worker_proc = nullptr;
+        WorkerKind kind = worker;
+        worker = WorkerKind::None;
+        worker_exit_code = code;
+        Refresh();
+        if (code == 0) {
+            switch (kind) {
+                case WorkerKind::Lifter:       ShowToast(L"Lift concluído (work\\recomp)."); break;
+                case WorkerKind::RuntimeBuild: ShowToast(L"Runtime compilado (build\\runtime\\Gow3Recomp.exe)."); break;
+                case WorkerKind::Decrypt:      ShowToast(L"EBOOT.ELF decriptado com sucesso."); break;
+                default:                       ShowToast(L"Preparação concluída."); break;
+            }
+        } else {
+            ShowToast(util::Format(L"%s falhou (código %lu). Veja a aba Log.", WorkerLabel(kind).c_str(), (unsigned long)code), 7000);
+        }
+    }
+    if (runtime_proc && WaitForSingleObject(runtime_proc, 0) == WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(runtime_proc, &code);
+        CloseHandle(runtime_proc);
+        runtime_proc = nullptr;
+        runtime_exit_code = code;
+        ShowToast(util::Format(L"Runtime encerrado (código %lu). Log em work\\logs.", (unsigned long)code), 6000);
+    }
+}
+
+DWORD AppState::ElapsedSeconds(DWORD start_tick) const
+{
+    return (util::TickNow() - start_tick) / 1000u;
+}
+
+void AppState::ShowToast(const std::wstring& msg, DWORD ms)
+{
+    toast = msg;
+    toast_until = util::TickNow() + ms;
+}
+
+std::wstring AppState::ActiveToast() const
+{
+    return util::TickNow() < toast_until ? toast : std::wstring();
+}
+
+std::wstring AppState::NewestLogFile() const
+{
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW(util::Join(logs_dir, L"*.log").c_str(), &fd);
+    if (hf == INVALID_HANDLE_VALUE) return {};
+    std::wstring best;
+    ULARGE_INTEGER bestTime{};
+    bestTime.QuadPart = 0;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        ULARGE_INTEGER t{};
+        t.LowPart = fd.ftLastWriteTime.dwLowDateTime;
+        t.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+        if (t.QuadPart >= bestTime.QuadPart) {
+            bestTime = t;
+            best = util::Join(logs_dir, fd.cFileName);
+        }
+    } while (FindNextFileW(hf, &fd));
+    FindClose(hf);
+    return best;
+}
+
+std::wstring AppState::CurrentLogPath() const
+{
+    if (WorkerActive() && !worker_log.empty()) return worker_log;
+    if (RuntimeActive() && !runtime_log.empty()) return runtime_log;
+    return NewestLogFile();
+}
+
+std::wstring AppState::ReadLogTail(size_t max_lines, size_t max_bytes) const
+{
+    std::wstring path = CurrentLogPath();
+    if (path.empty()) return {};
+    return util::ReadTailText(path, max_lines, max_bytes);
+}
