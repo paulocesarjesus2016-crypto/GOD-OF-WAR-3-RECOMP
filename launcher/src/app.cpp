@@ -106,6 +106,11 @@ bool AppState::Init(std::wstring& err)
     ini_path = util::Join(util::ExeDir(), L"launcher.ini");
     logs_dir = util::Join(util::Join(root, L"work"), L"logs");
     util::EnsureDir(logs_dir);
+    std::wstring work = util::Join(root, L"work");
+    update_state_path = util::Join(work, L"update-state.ini");
+    update_out_dir = util::Join(work, L"update");
+    update_log = util::Join(logs_dir, L"launcher-update.log");
+    if (util::FileExists(update_state_path)) update_info = upd::LoadInfo(update_state_path);
     settings = LoadSettings(ini_path, root);
     Refresh();
     return true;
@@ -364,8 +369,126 @@ void AppState::CancelWorker()
     ShowToast(L"Preparação cancelada.");
 }
 
+// ---------------------------------------------------------------------------
+// self-update (scripts/update.ps1 embedded as RCDATA 103)
+// ---------------------------------------------------------------------------
+
+bool AppState::SpawnUpdateScript(const std::wstring& extra_args, UpdatePhase phase, std::wstring& err)
+{
+    bool embedded = false;
+    std::wstring script = upd::ExtractScript(root, embedded);
+    if (script.empty()) {
+        err = L"Atualizador indisponível: recurso de atualização ausente no EXE e scripts\\update.ps1 não encontrado.";
+        return false;
+    }
+    std::wstring powershell = SystemExe(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    if (!util::FileExists(powershell)) powershell = L"powershell.exe";
+    std::wstring api = util::GetEnvVar(L"GOW3_UPDATE_API");   // override opcional (testes/espelhos)
+    std::wstring cmd = util::QuoteArg(powershell) +
+                       L" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
+                       util::QuoteArg(script) + extra_args;
+    if (!api.empty()) cmd += L" -ApiUrl " + util::QuoteArg(api);
+    cmd += L" -State " + util::QuoteArg(update_state_path) +
+           L" -OutDir " + util::QuoteArg(update_out_dir);
+    if (embedded) cmd += L" -SelfDelete";
+    util::EnsureParentDir(update_log);
+    PROCESS_INFORMATION pi{};
+    if (!SpawnLogged(powershell, cmd, root, update_log, nullptr, CREATE_NO_WINDOW, pi, err)) {
+        if (embedded) DeleteFileW(script.c_str());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    update_proc = pi.hProcess;
+    update_exit_code = 0;
+    update_phase = phase;
+    return true;
+}
+
+bool AppState::StartUpdateCheck(bool manual)
+{
+    if (UpdateBusy()) return false;
+    std::wstring err;
+    if (!SpawnUpdateScript(L" -Check", UpdatePhase::Checking, err)) {
+        ShowToast(err, 6500);
+        return false;
+    }
+    update_manual = manual;
+    return true;
+}
+
+bool AppState::StartUpdateDownload()
+{
+    if (UpdateBusy()) return false;
+    if (!update_info.ok || !update_info.HasUpdate()) {
+        ShowToast(L"Não há atualização disponível para baixar. Use Verificar agora.", 4500);
+        return false;
+    }
+    std::wstring err;
+    if (!SpawnUpdateScript(L" -Download", UpdatePhase::Downloading, err)) {
+        ShowToast(err, 6500);
+        return false;
+    }
+    update_manual = true;
+    ShowToast(L"Baixando atualização " + (update_info.tag.empty() ? L"v" + update_info.latest : update_info.tag) + L"…", 5000);
+    return true;
+}
+
+bool AppState::StartUpdateApply(const std::wstring& new_exe)
+{
+    std::wstring extra = L" -Apply -NewExe " + util::QuoteArg(new_exe) +
+                         L" -TargetExe " + util::QuoteArg(util::ExePath()) +
+                         L" -ParentPid " + std::to_wstring(GetCurrentProcessId());
+    std::wstring err;
+    if (!SpawnUpdateScript(extra, UpdatePhase::Applying, err)) {
+        ShowToast(L"Falha ao iniciar a atualização: " + err, 7500);
+        return false;
+    }
+    update_relaunch = true;
+    return true;
+}
+
+void AppState::PollUpdate()
+{
+    if (!update_proc || WaitForSingleObject(update_proc, 0) != WAIT_OBJECT_0) return;
+    DWORD code = 0;
+    GetExitCodeProcess(update_proc, &code);
+    CloseHandle(update_proc);
+    update_proc = nullptr;
+    update_exit_code = code;
+    UpdatePhase phase = update_phase;
+    update_phase = UpdatePhase::Idle;
+
+    if (phase == UpdatePhase::Checking) {
+        update_info = upd::LoadInfo(update_state_path);
+        bool manual = update_manual;
+        update_manual = false;
+        if (!update_info.ok) {
+            if (manual) ShowToast(util::Format(L"Não foi possível verificar atualizações: %s", update_info.error.c_str()), 7500);
+        } else if (update_info.HasUpdate()) {
+            ShowToast(L"Atualização disponível: " +
+                          (update_info.tag.empty() ? L"v" + update_info.latest : update_info.tag) +
+                          L" — abra ATUALIZAÇÕES.", 8000);
+        } else if (manual) {
+            ShowToast(util::Format(L"Você está na versão mais recente (v%s).", upd::CurrentVersion()), 4500);
+        }
+    } else if (phase == UpdatePhase::Downloading) {
+        upd::DownloadResult r = upd::LoadDownloadResult(update_out_dir);
+        if (code == 0 && r.ok && !r.exe.empty() && util::FileExists(r.exe)) {
+            if (StartUpdateApply(r.exe)) {
+                ShowToast(L"Atualização baixada e conferida (SHA-256). Reiniciando para aplicar…", 5000);
+            }
+        } else {
+            std::wstring why = !r.error.empty() ? r.error : util::Format(L"o atualizador terminou com código %lu", (unsigned long)code);
+            ShowToast(L"Falha ao baixar a atualização: " + why, 8000);
+        }
+    } else if (phase == UpdatePhase::Applying) {
+        ShowToast(L"Não foi possível aplicar a atualização. Veja work\\update\\apply.log.", 8000);
+    }
+}
+
 void AppState::Poll()
 {
+    PollUpdate();
     if (worker_proc && WaitForSingleObject(worker_proc, 0) == WAIT_OBJECT_0) {
         DWORD code = 0;
         GetExitCodeProcess(worker_proc, &code);

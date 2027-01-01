@@ -5,8 +5,9 @@
 // scripts\build-launcher.ps1 from launcher\assets\music.mp3 and hero.jpg).
 namespace res {
 
-const int kMusicId = 101;   // background music (MP3)
-const int kHeroId  = 102;   // Kratos background art (hero.jpg)
+const int kMusicId = 101;        // background music (MP3)
+const int kHeroId  = 102;        // Kratos background art (hero.jpg)
+const int kUpdateScriptId = 103; // scripts\update.ps1 (self-update helper)
 
 // Returns a pointer to the resource bytes valid for the lifetime of the
 // process (do not free). False when the resource is not present.

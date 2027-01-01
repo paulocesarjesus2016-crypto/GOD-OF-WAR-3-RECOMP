@@ -6,6 +6,7 @@
 #include "app.h"
 #include "music.h"
 #include "res.h"
+#include "update.h"
 
 #include <cstdio>
 #include <cstring>
@@ -295,6 +296,11 @@ int RunLauncherSelfTest(const std::wstring& report_path)
 
         Settings def = LoadSettings(util::Join(temp, L"nao_existe.ini"), L"C:\\proj");
         R.Check(def.game_dir == L"C:\\proj\\game" && def.width == 1280 && def.height == 720, L"Settings default: <root>\\game, 1280x720");
+        R.Check(def.update_check == 1, L"Settings default: update_check=1 (verifica ao iniciar)");
+
+        s.update_check = 0;
+        R.Check(SaveSettings(ini, s) && LoadSettings(ini, L"C:\\fallback").update_check == 0,
+                L"Settings round-trip update_check=0");
     }
 
     // --- game location --------------------------------------------------------------
@@ -445,6 +451,62 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         bool ok = res::Find(res::kHeroId, &data, &sz) && sz == res::Size(res::kHeroId) && sz > 100000;
         bool jpeg = ok && ((const unsigned char*)data)[0] == 0xFF && ((const unsigned char*)data)[1] == 0xD8;
         R.Check(ok && jpeg, L"res: arte de fundo (hero.jpg) embutida no EXE");
+    }
+
+    // --- self-update (RCDATA 103 + update-state.ini / result.ini) -----------------------
+    {
+        R.Check(upd::CompareVersions(L"0.2.1", L"0.2.2") < 0, L"upd: 0.2.1 < 0.2.2");
+        R.Check(upd::CompareVersions(L"v0.2.2", L"0.2.2") == 0, L"upd: prefixo v ignorado");
+        R.Check(upd::CompareVersions(L"0.2.10", L"0.2.2") > 0, L"upd: 0.2.10 > 0.2.2 (comparacao numerica)");
+        R.Check(upd::CompareVersions(L"1.0", L"1.0.0") == 0, L"upd: 1.0 == 1.0.0");
+
+        std::wstring st = util::Join(temp, L"upd\\update-state.ini");
+        WriteAscii(st,
+            "status=ok\r\ntag=v0.2.9\r\nlatest=0.2.9\r\nname=gow3-recomp v0.2.9\r\n"
+            "url=https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.9\r\n"
+            "asset_exe=https://example.invalid/Gow3Launcher.exe\r\n"
+            "asset_sums=https://example.invalid/SHA256SUMS.txt\r\n"
+            "checked_utc=2027-01-01T12:00:00Z\r\n");
+        upd::Info info = upd::LoadInfo(st);
+        R.Check(info.ok && info.HasUpdate() && info.latest == L"0.2.9" && info.tag == L"v0.2.9",
+                L"upd: estado ok com versao mais nova marca atualizacao");
+        R.Check(!info.asset_exe.empty() && !info.asset_sums.empty() && info.checked_utc == L"2027-01-01T12:00:00Z",
+                L"upd: assets e checked_utc lidos");
+
+        std::wstring stSame = util::Join(temp, L"upd\\same.ini");
+        WriteAscii(stSame, "status=ok\r\ntag=v" + util::WideToUtf8(upd::CurrentVersion()) +
+                           "\r\nlatest=" + util::WideToUtf8(upd::CurrentVersion()) + "\r\n");
+        upd::Info same = upd::LoadInfo(stSame);
+        R.Check(same.ok && !same.HasUpdate(), L"upd: versao igual a instalada nao marca atualizacao");
+
+        std::wstring stErr = util::Join(temp, L"upd\\error.ini");
+        WriteAscii(stErr, "status=error\r\nerror=rate limit\r\n");
+        upd::Info bad = upd::LoadInfo(stErr);
+        R.Check(!bad.ok && !bad.HasUpdate() && bad.error == L"rate limit", L"upd: estado de erro nao marca atualizacao", bad.error);
+
+        std::wstring dl = util::Join(temp, L"upd\\result.ini");
+        WriteAscii(dl, "status=ok\r\nexe=C:\\temp\\Gow3Launcher.exe\r\nsha256=abc\r\nsize=123\r\n");
+        upd::DownloadResult dr = upd::LoadDownloadResult(util::Join(temp, L"upd"));
+        R.Check(dr.ok && dr.size == 123 && dr.sha256 == L"abc" && !dr.exe.empty(), L"upd: resultado do download lido");
+
+        WriteAscii(dl, "status=error\r\nerror=SHA-256 nao confere\r\n");
+        upd::DownloadResult drBad = upd::LoadDownloadResult(util::Join(temp, L"upd"));
+        R.Check(!drBad.ok && drBad.error == L"SHA-256 nao confere", L"upd: erro de download lido", drBad.error);
+
+        bool emb = false;
+        std::wstring sc = upd::ExtractScript(util::Join(temp, L"proj"), emb);
+        std::string body;
+        bool hasBody = !sc.empty() && util::ReadFileText(sc, body) &&
+                       body.find("-Apply") != std::string::npos &&
+                       body.find("SHA256SUMS.txt") != std::string::npos &&
+                       body.find("-SelfDelete") != std::string::npos;
+        R.Check(emb && hasBody, L"upd: script de atualizacao embutido (RCDATA 103) extraido");
+        if (!sc.empty()) DeleteFileW(sc.c_str());
+        R.Check(sc.empty() || !util::FileExists(sc), L"upd: copia temporaria do script removida");
+
+        const void* ud = nullptr;
+        size_t us = 0;
+        R.Check(res::Find(res::kUpdateScriptId, &ud, &us) && us > 1000, L"res: script de atualizacao embutido no EXE");
     }
 
     // --- report + cleanup ------------------------------------------------------------

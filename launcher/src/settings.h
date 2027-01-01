@@ -11,7 +11,8 @@ struct Settings {
     std::wstring game_dir;       // folder that holds PS3_GAME / USRDIR / EBOOT.*
     std::wstring elf_override;   // optional explicit EBOOT.ELF (overrides detection)
     std::wstring keys_path;      // optional scetool-format key file, only for decrypt
-    int music = 1;               // background music (music.* / theme.* / bgm.* in launcher\assets or beside the EXE)
+    int music = 1;               // background music (embedded RCDATA 101, or local override)
+    int update_check = 1;        // check GitHub for a newer release on startup
     int width = 1280;            // runtime presentation surface (GOW3_WIDTH)
     int height = 720;            // (GOW3_HEIGHT)
     int64_t last_play_utc = 0;   // unix seconds of the last JOGAR launch (0 = never)

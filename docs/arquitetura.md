@@ -36,19 +36,20 @@ C++20, Win32 + GDI+ (`#include <objidl.h>` antes de `<gdiplus.h>`), compilado co
 |---|---|
 | `util.h/.cpp` | Caminhos (`Join`, `Parent`, `FileName`, `ExeDir`, `EnsureDir`), UTF-8/OEM, **SHA-256 via bcrypt**, `ReadTailText` (tail eficiente de log UTF-8), `QuoteArg`, formatação (`Format`), timestamps |
 | `sfo.h/.cpp` | Parser de `PARAM.SFO` (`\0PSF`, formato 0x0404/0x0204, tabela de chaves/valores com verify de limites, rejeita truncado/offset inválido/magic errado). TITLE_IDs conhecidos: `BCUS98231`, `BCES00533` |
-| `settings.h/.cpp` | `Settings` (game_dir, elf_override, keys_path, music, width/height) + INI `key=value` UTF-8 em `build\launcher\launcher.ini`; `LoadKeyValues` lê `work\lift-state.ini` |
+| `settings.h/.cpp` | `Settings` (game_dir, elf_override, keys_path, music, update_check, width/height) + INI `key=value` UTF-8 em `build\launcher\launcher.ini`; `LoadKeyValues` lê `work\lift-state.ini` e os INIs de atualização |
 | `locate.h/.cpp` | `LocateGame(input)`: aceita pasta ou arquivo, BFS até 4 níveis, ignora pastas de trabalho, classifica executáveis (`PS3 PPU`, `SELF`, `ELF x86-64/PS4`, `outro`), lê `PARAM.SFO`, deriva layout (`ok`, `needs_decrypt`, `vfs_root`, avisos, `problem`). `QueryRuntimeStatus`: EXE do runtime, `work\recomp\ppu_recomp.h`, contagem de fontes PPU, `work\lift-state.ini` e conferência de hash |
-| `app.h/.cpp` | `AppState`: `Init/Refresh`, seletores de jogo/ELF/chaves/resolução, `Preconditions`/`CanPlay`, `LaunchRuntime` (monta ambiente `GOW3_*`/`PS3_*`, log redirecionado em `work\logs\runtime-<timestamp>.log`, `CREATE_NO_WINDOW`), `StartWorker`/`CancelWorker`/`Poll` para as 4 tarefas em segundo plano, toast, leitura do log atual |
-| `ui.h/.cpp` | Janela Win32 sem moldura + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), barra lateral com status do jogo e 4 seções (Início, Mods / Dublagem, Configurações, Gráficos), barra de título com alternador **MÚSICA** (MCI) e pill **ONLINE**, arte de fundo em bitmap (Kratos; override local ou `RCDATA 102` embutido via `SHCreateMemStream` + GDI+) com cartões de vidro translúcido (`GlassH`) e fallback procedural vetorial, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse na saída, timer de 250 ms chamando `Poll` e `music::Tick`, atalhos |
-| `res.h/.cpp` | Acesso aos recursos `RCDATA` embutidos no EXE: `kMusicId=101` (MP3 de fundo) e `kHeroId=102` (`hero.jpg`), via `FindResourceW`/`LoadResource` |
+| `app.h/.cpp` | `AppState`: `Init/Refresh`, seletores de jogo/ELF/chaves/resolução, `Preconditions`/`CanPlay`, `LaunchRuntime` (monta ambiente `GOW3_*`/`PS3_*`, log redirecionado em `work\logs\runtime-<timestamp>.log`, `CREATE_NO_WINDOW`), `StartWorker`/`CancelWorker`/`Poll` para as 4 tarefas em segundo plano, autoatualização (`StartUpdateCheck`/`StartUpdateDownload`/`StartUpdateApply`/`PollUpdate` com `UpdatePhase`: Idle → Checking → Downloading → Applying), toast, leitura do log atual |
+| `ui.h/.cpp` | Janela Win32 sem moldura + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), barra lateral com status do jogo e 5 seções (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), barra de título com alternador **MÚSICA** (MCI) e pill **ONLINE**, arte de fundo em bitmap (Kratos; override local ou `RCDATA 102` embutido via `SHCreateMemStream` + GDI+) com cartões de vidro translúcido (`GlassH`) e fallback procedural vetorial, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse na saída, timer de 250 ms chamando `Poll` e `music::Tick`, checagem automática de atualização ao abrir (silenciosa; toast + selo **NOVA** quando há versão nova), fechamento automático para o `-Apply` trocar o EXE, atalhos |
+| `res.h/.cpp` | Acesso aos recursos `RCDATA` embutidos no EXE: `kMusicId=101` (MP3 de fundo), `kHeroId=102` (`hero.jpg`) e `kUpdateScriptId=103` (`scripts\update.ps1`), via `FindResourceW`/`LoadResource` |
+| `update.h/.cpp` | Comparação numérica de versões (`CompareVersions`), leitura de `work\update-state.ini` (`upd::Info`, `HasUpdate`) e de `work\update\result.ini` (`DownloadResult`), extração do script de atualização embutido (`ExtractScript`, cópia temporária autodeletável com fallback para `scripts\update.ps1`) |
 | `music.h/.cpp` | Trilha de fundo em loop via MCI (`mciSendStringW`, `winmm.lib`): a faixa vem embutida no EXE (recurso `RCDATA 101`, lido via `res.h`, gerado por `llvm-rc` a partir de `launcher\assets\music.mp3`); `EmbeddedPath` extrai uma vez para `%TEMP%\gow3-recomp-bgm-<pid>.mp3`, `Resolve` prefere um arquivo local (`FindFile` em `launcher\assets`, `assets\` ao lado do EXE e ao lado do EXE) e cai no embutido; `Start`/`Stop`/`Playing`/`Tick` (recomeça quando o MCI reporta `stopped`); `Shutdown` para e apaga o temporário |
-| `main.cpp` | `wWinMain`: `--self-test`, `--game`, `--tab`, `--help`, `--version`; inicializa COM STA, common controls, GDI+, DPI awareness e `AppState` |
-| `selftest.h/.cpp` | 63 verificações sem interface (util, SFO, INI, `LocateGame`, `QueryRuntimeStatus`, `AppState`, `ReadTailText`, áudio e arte embutidos) gravando relatório texto e retornando 0/1 |
+| `main.cpp` | `wWinMain`: `--self-test`, `--game`, `--tab` (0..4), `--help`, `--version`; inicializa COM STA, common controls, GDI+, DPI awareness e `AppState` |
+| `selftest.h/.cpp` | 78 verificações sem interface (util, SFO, INI, `LocateGame`, `QueryRuntimeStatus`, `AppState`, `ReadTailText`, áudio e arte embutidos, `upd` — versões, `update-state.ini`, `result.ini` e script `RCDATA 103`) gravando relatório texto e retornando 0/1 |
 
 Decisões do launcher:
 
 - **Sem toolkit de UI externo**: só Win32, GDI+ e COM (`IFileOpenDialog`), o que
-  resulta num EXE de ~15,1 MB (o MP3 embutido responde por ~14,3 MB e o `hero.jpg` por ~0,45 MB) sem dependências além das DLLs do Windows.
+  resulta num EXE de ~15,2 MB (15.560.704 bytes; o MP3 embutido responde por ~14,3 MB, o `hero.jpg` por ~0,45 MB e o `update.ps1` por 7.761 bytes) sem dependências além das DLLs do Windows.
 - **Sem threads para trabalho**: cada tarefa é um processo PowerShell oculto
   (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\<script>.ps1 …`).
   O launcher acompanha por polling do handle do processo e do log
@@ -60,6 +61,12 @@ Decisões do launcher:
   contra um lift gerado de outro ELF (`work\lift-state.ini` guarda o SHA-256).
 - **Nada de chaves embutidas**: `keys_path` é só um caminho informado pelo
   usuário e repassado ao `decrypt-eboot.ps1`.
+- **Autoatualização sem privilégios**: o launcher só baixa e troca o próprio
+  EXE (`Gow3Launcher.exe` + `SHA256SUMS.txt` da release mais recente), conferindo
+  o SHA-256 antes de aplicar; a troca é feita por `update.ps1 -Apply` depois que
+  o processo atual fecha, via `Move-Item` (sem UAC, sem serviço, sem tocar em
+  `game\`/`runtime`/lift). O endpoint de checagem pode ser sobrescrito por
+  `GOW3_UPDATE_API` para testes locais.
 
 ## 2. Runtime (`runtime/`)
 

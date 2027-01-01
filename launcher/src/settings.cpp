@@ -65,6 +65,7 @@ Settings LoadSettings(const std::wstring& path, const std::wstring& root)
     s.elf_override = get(L"elf_override");
     s.keys_path = get(L"keys_path");
     s.music = (get(L"music") == L"0") ? 0 : 1;
+    s.update_check = (get(L"update_check") == L"0") ? 0 : 1;
     int w = _wtoi(get(L"width").c_str());
     int h = _wtoi(get(L"height").c_str());
     if (w >= 320 && w <= 7680) s.width = w;
@@ -83,6 +84,7 @@ bool SaveSettings(const std::wstring& path, const Settings& s)
         { L"elf_override", s.elf_override },
         { L"keys_path", s.keys_path },
         { L"music", std::to_wstring(s.music ? 1 : 0) },
+        { L"update_check", std::to_wstring(s.update_check ? 1 : 0) },
         { L"width", std::to_wstring(s.width) },
         { L"height", std::to_wstring(s.height) },
         { L"last_play_utc", std::to_wstring(s.last_play_utc) },

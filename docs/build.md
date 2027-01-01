@@ -6,7 +6,7 @@
 |---|---|---|
 | Python 3.10+ | lift (tools do SDK) e decrypt | `python`/`python3` no PATH ou `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`; o `setup.ps1` cria `.venv\Scripts\python.exe` que tem prioridade |
 | `clang-cl` (LLVM) | compila runtime, TUs lifted, SPU e launcher | `GOW3_CLANG_CL` → `PORT_LLVM\bin\clang-cl.exe` → `%LOCALAPPDATA%\AllStarsPort\LLVM\bin\clang-cl.exe` → `clang-cl` no PATH → `C:\Program Files\LLVM\bin` |
-| `llvm-rc` (LLVM) | embute `launcher\assets\music.mp3` (`RCDATA 101`) e `launcher\assets\hero.jpg` (`RCDATA 102`) no launcher | mesma pasta do `clang-cl` (`llvm-rc.exe`) → `llvm-rc` no PATH; sem esses arquivos o launcher compila sem o recurso correspondente |
+| `llvm-rc` (LLVM) | embute `launcher\assets\music.mp3` (`RCDATA 101`), `launcher\assets\hero.jpg` (`RCDATA 102`) e `scripts\update.ps1` (`RCDATA 103`) no launcher | mesma pasta do `clang-cl` (`llvm-rc.exe`) → `llvm-rc` no PATH; sem esses arquivos o launcher compila sem o recurso correspondente (o atualizador cai para `scripts\update.ps1` em disco quando presente) |
 | headers/libs MSVC | CRT, Windows SDK, libs de importação | `PORT_MSVC\env.bat` → `%LOCALAPPDATA%\AllStarsPort\MSVC\env.bat` → `vswhere` + `VC\Auxiliary\Build\vcvars64.bat` |
 | CMake + Ninja | build do runtime | `cmake`/`ninja` no PATH → `C:\Program Files\CMake\bin` → `C:\mingw64\mingw64\bin` (e `%LOCALAPPDATA%\AllStarsPort\Ninja`) |
 | PowerShell 5.1+ | todos os scripts | — |
@@ -18,6 +18,7 @@ Variáveis de ambiente opcionais:
 - `PORT_LLVM` — pasta raiz de um LLVM portátil (espera `bin\clang-cl.exe`)
 - `PORT_MSVC` — pasta com `env.bat` que configura o ambiente MSVC
 - (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `PS3_TITLE`, `PS3_VFS_ROOT`, `GOW3_ELF`
+- `GOW3_UPDATE_API` — sobrescreve a URL da API usada por `update.ps1 -Check` (testes/espelhos; padrão: `https://api.github.com/repos/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/latest`)
 
 ## Por que `/MD`
 
@@ -68,7 +69,9 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 | `work\logs\build-launcher.log`, `build-launcher.cmd` | idem para o launcher |
 | `work\logs\launcher-*.log` | saída dos workers disparados pelo launcher |
 | `work\logs\runtime-<timestamp>.log` | stdout/stderr do runtime iniciado pelo launcher |
-| `build\launcher\launcher.ini` | configurações do launcher |
+| `work\logs\launcher-update.log` | saída da última execução de `scripts\update.ps1` (Check / Download / Apply) |
+| `work\update-state.ini`, `work\update\` | estado da última verificação de atualização e pacote baixado (`result.ini`, `apply.log`, `Gow3Launcher.exe`) |
+| `build\launcher\launcher.ini` | configurações do launcher (inclui `update_check=0/1`) |
 
 ## Diagnóstico rápido
 
@@ -87,11 +90,14 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 | `ELF x86-64 (PS4)` no launcher | o arquivo é do remaster de PS4 (`CUSA01623`), não do jogo de PS3 |
 | Build do runtime muito lento / sem memória | reduza `-Jobs` (padrão `min(6, RAM livre/3)`) e/ou use `-ChunkLines 100000` no lift |
 | Launcher não abre o jogo | veja o motivo na aba Início (texto abaixo dos botões) e o log em `work\logs` |
+| Verificação de atualização falha (`rate limit`, sem rede) | a API pública do GitHub limita 60 consultas/hora por IP; aguarde ou desligue `update_check` em **Atualizações**; erro fica em `work\update-state.ini` |
+| `Baixar e atualizar` falha no SHA-256 | o download foi corrompido ou o asset não corresponde ao `SHA256SUMS.txt`; tente de novo ou baixe manualmente pela página de releases (botão **Abrir release no navegador**) |
+| Atualização aplicada mas o launcher não reiniciou | veja `work\update\apply.log`; o script espera o processo antigo fechar (até 30 s) antes de trocar o EXE |
 
 ## Testes
 
 ```powershell
-# Self-test do launcher (headless): 63 verificações
+# Self-test do launcher (headless): 78 verificações
 Start-Process build\launcher\Gow3Launcher.exe -ArgumentList '--self-test',"`"$PWD\work\logs\selftest.txt`"" -Wait -PassThru | Select-Object -ExpandProperty ExitCode
 Get-Content work\logs\selftest.txt -Encoding UTF8
 

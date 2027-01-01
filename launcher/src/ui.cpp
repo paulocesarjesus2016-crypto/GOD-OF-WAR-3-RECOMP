@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "music.h"
 #include "res.h"
+#include "update.h"
 
 #include <objidl.h>
 #include <gdiplus.h>
@@ -45,7 +46,7 @@ const float kContentX = 370.0f;  // kMargin + kPanelW + 30
 
 enum {
     ID_NONE = 0,
-    ID_TAB_BASE = 100,          // 100 Jogar, 101 Mods/Dublagem, 102 Configuracoes, 103 Graficos
+    ID_TAB_BASE = 100,          // 100 Jogar, 101 Mods/Dublagem, 102 Configuracoes, 103 Graficos, 104 Atualizacoes
     ID_PLAY = 120,
     ID_EXIT,
     ID_MIN,
@@ -71,6 +72,10 @@ enum {
     ID_GO_GRAPHICS,
     ID_GO_HOME,
     ID_REFRESH,
+    ID_UPDATE_CHECK = 160,
+    ID_UPDATE_INSTALL,
+    ID_UPDATE_OPEN_RELEASE,
+    ID_UPDATE_TOGGLE_AUTO,
     ID_LOG_BOX = 200,
 };
 
@@ -78,7 +83,8 @@ enum class BtnStyle { Primary, Secondary, Ghost, Danger, OptionOn, OptionOff };
 
 enum IconKind {
     IcoNone = 0, IcoPlay, IcoGear, IcoWrench, IcoMonitor, IcoPower, IcoPerson,
-    IcoFolder, IcoKey, IcoCheck, IcoSync, IcoArrow, IcoDot, IcoMin, IcoMax, IcoRestore, IcoX, IcoMusic
+    IcoFolder, IcoKey, IcoCheck, IcoSync, IcoArrow, IcoDot, IcoMin, IcoMax, IcoRestore, IcoX, IcoMusic,
+    IcoDownload
 };
 
 struct Hit { int id; RECT r; };
@@ -86,7 +92,7 @@ struct Hit { int id; RECT r; };
 struct UiState {
     AppState* app = nullptr;
     HWND hwnd = nullptr;
-    int section = 0;            // 0 Jogar, 1 Mods/Dublagem, 2 Configuracoes, 3 Graficos
+    int section = 0;            // 0 Jogar, 1 Mods/Dublagem, 2 Configuracoes, 3 Graficos, 4 Atualizacoes
     int hover = 0;
     int press = 0;
     bool tracking = false;
@@ -650,6 +656,15 @@ struct Canvas {
                 g.DrawLine(&p, X - 2.1f * k, Y + 2.8f * k, X - 2.1f * k, Y - 5.8f * k);
                 g.DrawLine(&p, X + 4.9f * k, Y + 1.4f * k, X + 4.9f * k, Y - 7.2f * k);
                 g.DrawLine(&p, X - 2.1f * k, Y - 5.8f * k, X + 4.9f * k, Y - 7.2f * k);
+                break;
+            }
+            case IcoDownload: {
+                Pen p(Col(rgb, a), 1.9f * k);
+                p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
+                g.DrawLine(&p, X, Y - 6.6f * k, X, Y + 1.0f * k);
+                PointF head[3] = { PointF(X - 3.6f * k, Y - 1.6f * k), PointF(X + 3.6f * k, Y - 1.6f * k), PointF(X, Y + 3.4f * k) };
+                g.FillPolygon(&br, head, 3);
+                g.DrawLine(&p, X - 6.0f * k, Y + 6.2f * k, X + 6.0f * k, Y + 6.2f * k);
                 break;
             }
             default: break;
@@ -1706,7 +1721,7 @@ float StatusPill(Canvas& c, float x, float y, const std::wstring& text, uint32_t
     return w;
 }
 
-// Page header shared by the four content pages. Body content starts at y = 136.
+// Page header shared by the five content pages. Body content starts at y = 136.
 float PaintPageHeader(Canvas& c, const std::wstring& kicker, const std::wstring& title, const std::wstring& sub)
 {
     const float x = kContentX;
@@ -1846,10 +1861,11 @@ void PaintSidebar(Canvas& c)
     // navigation
     struct Nav { const wchar_t* label; int icon; int id; int section; bool danger; };
     const Nav nav[] = {
-        { L"CONFIGURA\u00c7\u00d5ES", IcoGear,    ID_TAB_BASE + 2, 2, false },
-        { L"MODS / DUBLAGEM",       IcoWrench,  ID_TAB_BASE + 1, 1, false },
-        { L"GR\u00c1FICOS",         IcoMonitor, ID_TAB_BASE + 3, 3, false },
-        { L"SAIR",                  IcoPower,   ID_EXIT,         -1, true },
+        { L"CONFIGURA\u00c7\u00d5ES", IcoGear,     ID_TAB_BASE + 2, 2, false },
+        { L"ATUALIZA\u00c7\u00d5ES",  IcoDownload, ID_TAB_BASE + 4, 4, false },
+        { L"MODS / DUBLAGEM",        IcoWrench,   ID_TAB_BASE + 1, 1, false },
+        { L"GR\u00c1FICOS",          IcoMonitor,  ID_TAB_BASE + 3, 3, false },
+        { L"SAIR",                   IcoPower,    ID_EXIT,         -1, true },
     };
     float my = py + 26.0f + 15.0f;
     for (const Nav& n : nav) {
@@ -1865,12 +1881,19 @@ void PaintSidebar(Canvas& c)
         } else if (hover) {
             fill = 0xFFFFFF; fa = down ? 28 : 15; border = 0xFFFFFF; ba = 28; textCol = 0xFFFFFF; iconCol = 0xE6EDF4;
         }
-        if (fa > 0) c.RoundFillStroke(ix, my, iw, 46.0f, 9.0f, fill, fa, border, ba, 1.0f);
-        if (active) c.FillRound(ix + 1.5f, my + 12.0f, 3.0f, 22.0f, 1.5f, kOrange);
-        c.Icon(n.icon, ix + 24.0f, my + 23.0f, 16.0f, iconCol);
-        c.Text(n.label, 12.5f, 1, textCol, ix + 44.0f, my, iw - 52.0f, 46.0f, 0, 1, false, false);
-        c.Reg(n.id, ix, my, iw, 46.0f);
-        my += 52.0f;
+        if (fa > 0) c.RoundFillStroke(ix, my, iw, 42.0f, 9.0f, fill, fa, border, ba, 1.0f);
+        if (active) c.FillRound(ix + 1.5f, my + 10.0f, 3.0f, 22.0f, 1.5f, kOrange);
+        c.Icon(n.icon, ix + 24.0f, my + 21.0f, 16.0f, iconCol);
+        bool showBadge = n.section == 4 && a.UpdateAvailable();
+        c.Text(n.label, 12.5f, 1, textCol, ix + 44.0f, my, iw - 52.0f - (showBadge ? 46.0f : 0.0f), 42.0f, 0, 1, false, false);
+        if (showBadge) {
+            float bw = c.TextW(L"NOVA", 8.5f, 1) + 16.0f;
+            float bx = ix + iw - bw - 8.0f;
+            c.RoundFillStroke(bx, my + 11.0f, bw, 20.0f, 10.0f, 0x4C2C1B, 235, 0xFF9A52, 190, 1.0f);
+            c.Text(L"NOVA", 8.5f, 1, 0xFFE2C6, bx, my + 11.0f, bw, 20.0f, 1, 1, false, false);
+        }
+        c.Reg(n.id, ix, my, iw, 42.0f);
+        my += 46.0f;
     }
     my -= 6.0f;
 
@@ -1944,7 +1967,7 @@ void PaintFooter(Canvas& c)
     const float LH = c.LH();
     c.VGrad(0, LH - 46.0f, c.LW(), 46.0f, 0x030406, 120, 0x030406, 215);
     c.Line(kMargin, LH - 46.0f, c.LW() - kMargin, LH - 46.0f, 0xFFFFFF, 22, 1.0f);
-    std::wstring left = L"GOW3-RECOMP 0.2.1";
+    std::wstring left = std::wstring(L"GOW3-RECOMP ") + upd::CurrentVersion();
     float lw = c.TrackedW(left, 9.5f, L"Segoe UI", true, 1.5f);
     c.Tracked(left, 9.5f, L"Segoe UI", true, 1.5f, 0xD3A45E, 255, kMargin, LH - 46.0f, 46.0f, 1);
     c.Text(L"  \u00b7  launcher C++ nativo (Win32/GDI+)  \u00b7  runtime ps3recomp v0.20.0", 10.5f, 0, 0x8491A0,
@@ -2553,6 +2576,121 @@ void PaintGraphics(Canvas& c)
 }
 
 // ---------------------------------------------------------------------------
+// section 4: ATUALIZACOES (self-update via GitHub releases)
+// ---------------------------------------------------------------------------
+
+void PaintUpdates(Canvas& c)
+{
+    AppState& a = c.app;
+    const float x0 = kContentX;
+    const float cw = c.LW() - kContentX - kMargin;
+    const float bottom = c.LH() - 58.0f;
+    float y = PaintPageHeader(c, L"ATUALIZA\u00c7\u00d5ES", L"Atualiza\u00e7\u00f5es",
+        L"Verifica e instala novas vers\u00f5es do launcher pelas releases p\u00fablicas do GitHub.");
+    const float pad = 20.0f, ix = x0 + pad, iw = cw - 2.0f * pad;
+    const bool busy = a.UpdateBusy();
+    const upd::Info& info = a.update_info;
+    const bool hasUpdate = info.HasUpdate();
+    const float btnW = 232.0f;
+    const float leftW = iw - btnW - 22.0f;
+
+    // card 1: installed version + status + actions
+    const float c1h = 182.0f;
+    c.GlassH(x0, y, cw, c1h, 12.0f, 210, 100);
+    c.Tracked(L"VERS\u00c3O INSTALADA", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y + 16.0f, 14.0f, 0);
+
+    c.Text(std::wstring(L"v") + upd::CurrentVersion(), 28.0f, 2, 0xF3F6FA, ix - 1.0f, y + 32.0f, leftW, 38.0f,
+           0, 0, false, true, false, L"Georgia");
+    std::wstring pill;
+    uint32_t pillCol = 0x8491A0;
+    if (a.update_phase == UpdatePhase::Checking) { pill = L"VERIFICANDO\u2026"; pillCol = kGold; }
+    else if (a.update_phase == UpdatePhase::Downloading) { pill = L"BAIXANDO\u2026"; pillCol = kGold; }
+    else if (a.update_phase == UpdatePhase::Applying) { pill = L"APLICANDO\u2026"; pillCol = kGold; }
+    else if (hasUpdate) { pill = L"ATUALIZA\u00c7\u00c3O DISPON\u00cdVEL"; pillCol = kOrange; }
+    else if (info.checked && info.ok) { pill = L"VOC\u00ca EST\u00c1 NA VERS\u00c3O MAIS RECENTE"; pillCol = kOk; }
+    else if (info.checked) { pill = L"N\u00c3O FOI POSS\u00cdVEL VERIFICAR"; pillCol = kErr; }
+    else { pill = L"AINDA N\u00c3O VERIFICADO"; pillCol = 0x8491A0; }
+    StatusPill(c, ix, y + 74.0f, pill, pillCol);
+
+    std::wstring detail;
+    uint32_t detailCol = 0xC3CDD8;
+    if (a.update_phase == UpdatePhase::Checking) {
+        detail = L"Consultando a release mais recente no GitHub\u2026";
+    } else if (a.update_phase == UpdatePhase::Downloading) {
+        detail = L"Baixando o novo Gow3Launcher.exe e conferindo o SHA-256\u2026";
+    } else if (a.update_phase == UpdatePhase::Applying) {
+        detail = L"Trocando o EXE e reiniciando o launcher\u2026";
+    } else if (hasUpdate) {
+        detail = L"Nova vers\u00e3o dispon\u00edvel: " + (info.tag.empty() ? L"v" + info.latest : info.tag) +
+                 L" \u2014 use Baixar e atualizar.";
+        detailCol = 0xFFD9B8;
+    } else if (info.checked && info.ok) {
+        detail = L"Vers\u00e3o mais recente publicada: v" + info.latest + L".";
+    } else if (info.checked) {
+        detail = L"Falha: " + info.error;
+        detailCol = 0xF0B0A8;
+    } else {
+        detail = L"Use Verificar agora ou abra a p\u00e1gina de releases para baixar manualmente.";
+    }
+    c.Text(detail, 11.5f, (hasUpdate && !busy) ? 1 : 0, detailCol, ix, y + 110.0f, leftW, 18.0f, 0, 0, false, true);
+    if (!info.checked_utc.empty()) {
+        c.Text(L"\u00daltima verifica\u00e7\u00e3o (UTC): " + info.checked_utc, 10.5f, 0, 0x8491A0, ix, y + 132.0f, leftW, 16.0f,
+               0, 0, false, true);
+    } else {
+        c.Text(L"Fonte: github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases", 10.5f, 0, 0x8491A0, ix,
+               y + 132.0f, leftW, 16.0f, 0, 0, false, true, true);
+    }
+    c.Text(L"O pacote baixado \u00e9 s\u00f3 o launcher (Gow3Launcher.exe + SHA256SUMS.txt).",
+           10.5f, 0, 0x7E8B9A, ix, y + 154.0f, leftW, 16.0f, 0, 0, false, true);
+
+    const float bx = ix + iw - btnW;
+    c.Button(ID_UPDATE_INSTALL, bx, y + 18.0f, btnW, 34.0f, L"Baixar e atualizar",
+             (hasUpdate && !busy) ? BtnStyle::Primary : BtnStyle::Secondary, hasUpdate && !busy, IcoDownload, 11.5f);
+    c.Button(ID_UPDATE_CHECK, bx, y + 60.0f, btnW, 34.0f, busy ? L"Verificando\u2026" : L"Verificar agora",
+             BtnStyle::Secondary, !busy, IcoSync, 11.5f);
+    c.Button(ID_UPDATE_OPEN_RELEASE, bx, y + 102.0f, btnW, 34.0f, L"Abrir release no navegador", BtnStyle::Ghost, !busy, IcoArrow, 11.5f);
+
+    // card 2: options
+    float oy = y + c1h + 12.0f;
+    const float c2h = 96.0f;
+    c.GlassH(x0, oy, cw, c2h, 12.0f, 210, 100);
+    c.Tracked(L"OP\u00c7\u00d5ES", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, oy + 16.0f, 14.0f, 0);
+    c.Text(L"Verificar atualiza\u00e7\u00f5es ao iniciar", 12.5f, 1, 0xF3F6FA, ix, oy + 42.0f, iw - 150.0f, 18.0f, 0, 0, false, true);
+    c.Text(L"Consulta a release mais recente ao abrir e avisa quando houver vers\u00e3o nova (update_check no launcher.ini).",
+           11.0f, 0, 0xA9B6C4, ix, oy + 62.0f, iw - 150.0f, 16.0f, 0, 0, false, true);
+    bool autoOn = a.settings.update_check != 0;
+    c.Button(ID_UPDATE_TOGGLE_AUTO, ix + iw - 132.0f, oy + 44.0f, 132.0f, 34.0f, autoOn ? L"LIGADO" : L"DESLIGADO",
+             autoOn ? BtnStyle::OptionOn : BtnStyle::OptionOff, true, autoOn ? IcoCheck : IcoNone, 11.0f);
+
+    // card 3: how it works + paths
+    float hy = oy + c2h + 12.0f;
+    float hh = bottom - hy;
+    if (hh < 96.0f) return;
+    c.GlassH(x0, hy, cw, hh, 12.0f, 210, 100);
+    c.Tracked(L"COMO FUNCIONA", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, hy + 16.0f, 14.0f, 0);
+    const wchar_t* bullets[] = {
+        L"Verificar agora consulta a API p\u00fablica do GitHub (releases/latest) com o script embutido no EXE (RCDATA 103).",
+        L"Baixar e atualizar baixa Gow3Launcher.exe e SHA256SUMS.txt, confere o SHA-256 e reinicia para trocar o EXE.",
+        L"A troca ocorre depois que o launcher fecha: o EXE antigo vira Gow3Launcher.old.exe e \u00e9 apagado em seguida.",
+        L"Nada em game\\, work\\recomp, build\\runtime ou launcher.ini \u00e9 alterado; pacote em work\\update, estado em work\\update-state.ini.",
+    };
+    float by = hy + 44.0f;
+    float maxBy = hy + hh - 52.0f;
+    for (const wchar_t* b : bullets) {
+        float bh = c.WrapH(b, 11.5f, iw - 18.0f);
+        if (by + bh > maxBy) break;
+        c.Dot(ix + 5.0f, by + 8.0f, 6.0f, kOrange);
+        c.Text(b, 11.5f, 0, 0xC3CDD8, ix + 18.0f, by, iw - 18.0f, bh + 2.0f, 0, 0, true, true);
+        by += bh + 10.0f;
+    }
+    c.Line(ix, hy + hh - 44.0f, ix + iw, hy + hh - 44.0f, 0xFFFFFF, 20, 1.0f);
+    c.Text(L"Estado", 10.5f, 1, 0xB9C3CE, ix, hy + hh - 36.0f, 54.0f, 15.0f, 0, 0, false, false);
+    c.Text(a.update_state_path, 10.5f, 0, 0x8491A0, ix + 60.0f, hy + hh - 36.0f, iw - 60.0f, 15.0f, 0, 0, false, true, true);
+    c.Text(L"Pacote", 10.5f, 1, 0xB9C3CE, ix, hy + hh - 20.0f, 54.0f, 15.0f, 0, 0, false, false);
+    c.Text(a.update_out_dir, 10.5f, 0, 0x8491A0, ix + 60.0f, hy + hh - 20.0f, iw - 60.0f, 15.0f, 0, 0, false, true, true);
+}
+
+// ---------------------------------------------------------------------------
 // actions
 // ---------------------------------------------------------------------------
 
@@ -2572,7 +2710,7 @@ void OnAction(HWND hwnd, int id)
     AppState& a = *g_ui->app;
     UiState& ui = *g_ui;
 
-    if (id >= ID_TAB_BASE && id < ID_TAB_BASE + 4) {
+    if (id >= ID_TAB_BASE && id < ID_TAB_BASE + 5) {
         ui.section = id - ID_TAB_BASE;
         a.log_scroll = 0;
         return;
@@ -2720,6 +2858,27 @@ void OnAction(HWND hwnd, int id)
             a.SetKeysPath(L"");
             a.ShowToast(L"Arquivo de chaves removido das configura\u00e7\u00f5es.", 3000);
             break;
+        case ID_UPDATE_CHECK:
+            if (!a.UpdateBusy()) a.StartUpdateCheck(true);
+            break;
+        case ID_UPDATE_INSTALL:
+            a.StartUpdateDownload();
+            break;
+        case ID_UPDATE_OPEN_RELEASE: {
+            std::wstring url = !a.update_info.url.empty()
+                ? a.update_info.url
+                : L"https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases";
+            ShellExecuteW(hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
+        case ID_UPDATE_TOGGLE_AUTO:
+            a.settings.update_check = a.settings.update_check ? 0 : 1;
+            a.SaveSettingsFile();
+            a.ShowToast(a.settings.update_check
+                            ? L"Verifica\u00e7\u00e3o de atualiza\u00e7\u00f5es ao iniciar ligada."
+                            : L"Verifica\u00e7\u00e3o de atualiza\u00e7\u00f5es ao iniciar desligada.",
+                        3200);
+            break;
         default:
             break;
     }
@@ -2784,6 +2943,7 @@ void PaintWindow(HWND hwnd, HDC hdc)
             case 1: PaintTools(c); break;
             case 2: PaintConfig(c); break;
             case 3: PaintGraphics(c); break;
+            case 4: PaintUpdates(c); break;
             default: ui.section = 0; PaintHome(c); break;
         }
         PaintFooter(c);
@@ -2964,12 +3124,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
             if (ctrl && wp == VK_TAB) {
-                ui.section = (ui.section + 1) % 4;
+                ui.section = (ui.section + 1) % 5;
                 a.log_scroll = 0;
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            if (ctrl && wp >= '1' && wp <= '4') {
+            if (ctrl && wp >= '1' && wp <= '5') {
                 ui.section = (int)(wp - '1');
                 a.log_scroll = 0;
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -2984,9 +3144,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_TIMER:
             if (wp == 1) {
                 music::Tick();
+                bool wasBusy = a.WorkerActive() || a.RuntimeActive() || a.UpdateBusy();
                 a.Poll();
-                bool active = a.WorkerActive() || a.RuntimeActive() || !a.ActiveToast().empty();
-                if (active || ui.was_active) InvalidateRect(hwnd, nullptr, FALSE);
+                if (a.update_relaunch) {
+                    // update.ps1 -Apply is waiting for this process to exit before swapping the EXE
+                    a.update_relaunch = false;
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    return 0;
+                }
+                bool active = a.WorkerActive() || a.RuntimeActive() || a.UpdateBusy() || !a.ActiveToast().empty();
+                if (active || ui.was_active || wasBusy) InvalidateRect(hwnd, nullptr, FALSE);
                 ui.was_active = active;
             }
             return 0;
@@ -3002,7 +3169,7 @@ int RunLauncherWindow(HINSTANCE hInst, AppState& app, int nCmdShow)
 {
     UiState ui;
     ui.app = &app;
-    ui.section = (app.start_tab >= 0 && app.start_tab < 4) ? app.start_tab : 0;
+    ui.section = (app.start_tab >= 0 && app.start_tab < 5) ? app.start_tab : 0;
     g_ui = &ui;
 
     WNDCLASSEXW wc{};
@@ -3046,6 +3213,9 @@ int RunLauncherWindow(HINSTANCE hInst, AppState& app, int nCmdShow)
 
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
+
+    // automatic update check on startup (silent unless an update is available)
+    if (app.settings.update_check != 0) app.StartUpdateCheck(false);
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

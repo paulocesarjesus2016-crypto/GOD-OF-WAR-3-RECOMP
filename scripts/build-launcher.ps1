@@ -24,17 +24,19 @@ New-Item -ItemType Directory -Force $objDir, $script:G3LogsDir | Out-Null
 
 $libs = 'user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib oleaut32.lib comdlg32.lib advapi32.lib comctl32.lib shlwapi.lib dwmapi.lib uuid.lib bcrypt.lib winmm.lib'
 
-# Recursos embutidos no EXE: RCDATA 101 = launcher\assets\music.mp3, RCDATA 102 = launcher\assets\hero.jpg.
+# Recursos embutidos no EXE: RCDATA 101 = launcher\assets\music.mp3,
+# RCDATA 102 = launcher\assets\hero.jpg, RCDATA 103 = scripts\update.ps1.
 $resLines = @()
 foreach ($pair in @(
-        @{ Id = 101; Name = 'music.mp3'; What = 'audio' },
-        @{ Id = 102; Name = 'hero.jpg'; What = 'arte de fundo' })) {
-    $p = Join-Path (Join-Path $script:G3Root 'launcher\assets') $pair.Name
+        @{ Id = 101; Path = (Join-Path $script:G3Root 'launcher\assets\music.mp3'); What = 'audio' },
+        @{ Id = 102; Path = (Join-Path $script:G3Root 'launcher\assets\hero.jpg'); What = 'arte de fundo' },
+        @{ Id = 103; Path = (Join-Path $script:G3Root 'scripts\update.ps1'); What = 'atualizador' })) {
+    $p = $pair.Path
     if (Test-Path $p) {
         $esc = (Resolve-Path $p).Path.Replace('\', '\\')
         $resLines += ("{0} RCDATA `"{1}`"" -f $pair.Id, $esc)
     } else {
-        Write-Warn ("launcher\assets\{0} ausente: compilando sem {1} embutida" -f $pair.Name, $pair.What)
+        Write-Warn ("{0} ausente: compilando sem {1} embutido" -f $p, $pair.What)
     }
 }
 $resArg = ''
@@ -44,7 +46,7 @@ if ($resLines.Count -gt 0) {
         $rcFound = Get-Command llvm-rc -ErrorAction SilentlyContinue
         if ($rcFound) { $rcExe = $rcFound.Source }
     }
-    if (-not $rcExe -or -not (Test-Path $rcExe)) { Fail 'llvm-rc nao encontrado (necessario para embutir launcher\assets\music.mp3 e hero.jpg)' }
+    if (-not $rcExe -or -not (Test-Path $rcExe)) { Fail 'llvm-rc nao encontrado (necessario para embutir music.mp3, hero.jpg e update.ps1)' }
     $rcFile = Join-Path $objDir 'launcher_res.rc'
     $resFile = Join-Path $objDir 'launcher_res.res'
     [IO.File]::WriteAllText($rcFile, (($resLines -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)

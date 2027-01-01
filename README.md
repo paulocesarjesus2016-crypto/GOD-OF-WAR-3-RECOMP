@@ -14,7 +14,7 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 > (`launcher/assets/music.mp3` — créditos em Licenças), incluídas a pedido do autor.
 > Você precisa da sua própria cópia de God of War III (PS3) — disco ou backup legal.
 
-**Releases:** [v0.2.1 — Gow3Launcher.exe (arte e música embutidas) + SHA256SUMS.txt + código-fonte](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.1) · [v0.1.0](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
+**Releases:** [v0.2.2 — Gow3Launcher.exe com atualização automática (arte e música embutidas) + SHA256SUMS.txt + código-fonte](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.2) · [v0.2.1](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.1) · [v0.1.0](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
 
 ---
 
@@ -24,9 +24,10 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 |---|---|
 | `scripts/setup.ps1` (SDK + `.venv`) | Verificado nesta máquina: SDK v0.20.0 (SHA-256 conferido), deps Python instaladas |
 | Build do runtime com o template do SDK | Verificado com o lift sintético de `make_smoke_elf.py`: `Gow3Recomp.exe` compilado, D3D12 inicializou na RTX 3060, 3 frames, `[smoke] PASS` |
-| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (~15,1 MB / 15.457.792 bytes, com a música (`RCDATA 101`) e a arte do Kratos (`RCDATA 102`) embutidas); `launcher\assets\hero.jpg` também é copiada para `build\launcher\assets\` |
-| Self-test do launcher (`--self-test`) | **63/63** verificações passando (sem interface), incluindo presença, extração e limpeza do áudio embutido e presença da arte embutida |
-| Interface do launcher | 4 seções renderizadas e capturadas em execução real via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos), com a arte de fundo do Kratos embutida no EXE (`launcher/assets/hero.jpg` como `RCDATA 102`, usada quando não há arquivo local de override), fallback procedural vetorial e o botão **MÚSICA** na barra de título (trilha de fundo embutida no EXE, em loop via MCI/`winmm`, ligada por padrão) |
+| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (~15,2 MB / 15.560.704 bytes, 11 fontes, com a música (`RCDATA 101`), a arte do Kratos (`RCDATA 102`) e o script de atualização (`RCDATA 103`) embutidos); `launcher\assets\hero.jpg` também é copiada para `build\launcher\assets\` |
+| Self-test do launcher (`--self-test`) | **78/78** verificações passando (sem interface), incluindo presença, extração e limpeza do áudio embutido, presença da arte embutida e comparação de versões, leitura de `update-state.ini`/`result.ini` e extração do script de atualização embutido |
+| Interface do launcher | 5 seções renderizadas e capturadas em execução real via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), com a arte de fundo do Kratos embutida no EXE (`launcher/assets/hero.jpg` como `RCDATA 102`, usada quando não há arquivo local de override), fallback procedural vetorial e o botão **MÚSICA** na barra de título (trilha de fundo embutida no EXE, em loop via MCI/`winmm`, ligada por padrão) |
+| Atualizações do launcher | Verificação automática ao iniciar consultou a API do GitHub a partir do EXE standalone (`update-state.ini` gravado com `status=ok`), botão **Verificar agora** repetiu a consulta e o toggle gravou `update_check=0` no `launcher.ini`. Fluxo completo **Verificar → Baixar e atualizar → aplicar → reiniciar** exercitado com um servidor local (API + release simuladas, `GOW3_UPDATE_API`): o download passou pelo SHA-256, o EXE foi trocado (hash do alvo = hash do pacote), o processo antigo saiu e o novo subiu. O download real da release v0.2.2 pelo próprio launcher não foi executado (a build 0.2.2 já é a mais recente) |
 | `scripts/lift.ps1` | Caminho de erro testado (ELF sem funções) e caminho de sucesso testado com um EBOOT.ELF real de PS3 de outro título (12 funções de entrada → 5068 funções, 1243 chunks, ~1,02 GB, 4 min 26 s, `gen_hle_nids` com 1244 handlers); artefatos apagados depois. O build do runtime com esse lift não foi executado (grande demais); lift/boot de GOW3 não foram executados (sem dump) |
 | Lift + boot de **God of War III** | **Não executado**: não há dump PS3 de GOW3 nesta máquina. Este é o próximo passo para quem tiver o dump |
 
@@ -39,7 +40,7 @@ Detalhes em [`docs/status-e-roadmap.md`](docs/status-e-roadmap.md).
 ```
 gow3-recomp/
 ├─ launcher/
-│  ├─ src/            launcher C++ (Win32 + GDI+): util, sfo, settings, locate, app, ui, music, main, selftest
+│  ├─ src/            launcher C++ (Win32 + GDI+): util, sfo, settings, locate, app, ui, music, res, update, main, selftest
 │  └─ assets/         hero.jpg (arte do Kratos — embutida no EXE como RCDATA 102 e copiada para build\launcher\assets);
 │                     music.mp3 (trilha de fundo embutida no EXE como recurso RCDATA 101)
 ├─ runtime/           runtime do jogo (Gow3Recomp), derivado de templates/project do ps3recomp
@@ -56,6 +57,7 @@ gow3-recomp/
 │  ├─ build-all.ps1       pipeline completo: lift + runtime + launcher
 │  ├─ run.ps1             abre o launcher (padrão) ou roda o runtime no console (-Runtime)
 │  ├─ decrypt-eboot.ps1   EBOOT.BIN (SELF) → EBOOT.ELF com o seu arquivo de chaves
+│  ├─ update.ps1          autoatualização do launcher (Check / Download / Apply; embutido no EXE como RCDATA 103)
 │  └─ common.ps1          caminhos e helpers compartilhados
 ├─ tools/
 │  └─ decrypt_self.py     decryptador SELF (MIT, de sp00nznet/twistedmetal); sem chaves embutidas
@@ -111,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 
 `build\launcher\Gow3Launcher.exe` — janela Win32 sem moldura desenhada com GDI+
 (DPI-aware por monitor), tema escuro, barra lateral de vidro com status do jogo e
-navegação por 4 seções. O fundo é a arte do Kratos (`launcher\assets\hero.jpg`,
+navegação por 5 seções. O fundo é a arte do Kratos (`launcher\assets\hero.jpg`,
 também copiada para `build\launcher\assets\`), com os cartões de conteúdo em vidro
 translúcido para a arte aparecer atrás. Na barra de título ficam os indicadores
 **MÚSICA** (trilha de fundo) e **ONLINE**, além de minimizar, maximizar e fechar.
@@ -121,22 +123,24 @@ translúcido para a arte aparecer atrás. Na barra de título ficam os indicador
 | **Início** | Botão **JOGAR**, cartão do jogo (título, TITLE_ID, região, versão, categoria, pasta, executável, SHA-256), **Próximos passos** (Localizar o jogo, Decriptar EBOOT.BIN, Lift PPU + SPU, Compilar o runtime, com botões **Alterar pasta…**, **Abrir**, **Preparar tudo**, **Liftar**, **Compilar**), **Saída recente** (log atual, **Abrir pasta**, **Atualizar**) |
 | **Mods / Dublagem** | 1) Decriptar `EBOOT.BIN` (opcional, botão `Chaves…`), 2) Lift PPU + SPU, 3) Compilar runtime, 4) Preparar tudo — com saída ao vivo, barra de progresso e **Cancelar** |
 | **Configurações** | Pasta do jogo (com **Alterar pasta…** e **Detectar** → `game\`), Executável ELF (override avançado), Arquivo de chaves (scetool) e informações de caminhos (Launcher, Runtime, Lift, Logs, SDK, Projeto, Chaves) |
+| **Atualizações** | Versão instalada, status da última verificação, botões **Baixar e atualizar**, **Verificar agora** e **Abrir release no navegador**, toggle **Verificar atualizações ao iniciar** (`update_check`), explicação do processo e caminhos de estado/pacote |
 | **Gráficos** | Resolução da janela (1280×720, 1600×900, 1920×1080, 2560×1440), notas de renderização (D3D12/RSX) e cartão **Agora** (resolução, runtime, lift, jogo, backend) |
 
 - Configurações são gravadas em `build\launcher\launcher.ini` (UTF-8, ao lado do EXE).
 - Arte de fundo: o `build-launcher.ps1` embute `launcher\assets\hero.jpg` no EXE como `RCDATA 102` (`llvm-rc`), então o EXE sozinho já mostra a arte do Kratos sem precisar de arquivo externo. Um arquivo local tem prioridade como override: o launcher procura, nesta ordem, `kratos.png/.jpg/.jpeg/.bmp`, `hero.png/.jpg/.jpeg/.bmp` e `background.png/.jpg/.jpeg/.bmp` ao lado do EXE, em `assets\` ao lado do EXE e em `launcher\assets\`. Sem arquivo local nem arte embutida, desenha a arte procedural vetorial (Kratos, lâminas do exílio, templos, relâmpagos).
 - Música de fundo embutida (`music=1` no `launcher.ini`, padrão ligada): o `build-launcher.ps1` converte `launcher\assets\music.mp3` no recurso `RCDATA 101` do EXE (`llvm-rc`), então o áudio vai dentro do próprio `Gow3Launcher.exe` e não depende de arquivo externo. Ao abrir, o launcher extrai a faixa para `%TEMP%\gow3-recomp-bgm-<pid>.mp3` e toca em loop via MCI/`winmm` (`music.cpp`); o temporário é apagado ao sair. O botão **MÚSICA** na barra de título liga/desliga. Um arquivo local (`music.*`, `theme.*`, `bgm.*` ou `gow3.*`, `.mp3` antes de `.wav`) em `launcher\assets\`, em `assets\` ao lado do EXE ou ao lado do EXE tem prioridade sobre a faixa embutida (override opcional). O `build-launcher.ps1` copia apenas as imagens de fundo para `build\launcher\assets\`.
+- Atualizações (`update_check=1` no `launcher.ini`, padrão ligado): ao abrir, o launcher consulta `releases/latest` no GitHub (API pública, sem token) usando `scripts\update.ps1` — que também vai embutido no EXE como `RCDATA 103` e é extraído para um `.ps1` temporário autodeletável. Se houver versão maior que a instalada, aparece um toast e um selo **NOVA** no item **ATUALIZAÇÕES** da barra lateral; a seção **Atualizações** mostra a versão instalada, a mais recente, a data/hora UTC da última verificação e o erro quando a consulta falha. **Baixar e atualizar** baixa `Gow3Launcher.exe` e `SHA256SUMS.txt` da release, confere o SHA-256, grava `work\update\result.ini` e chama `update.ps1 -Apply`: quando o launcher fecha, o EXE antigo vira `Gow3Launcher.old.exe`, o novo é movido para o lugar e iniciado, e o antigo é apagado; o log fica em `work\logs\launcher-update.log` e o estado em `work\update-state.ini`. Nada em `game\`, `work\recomp`, `build\runtime` ou `launcher.ini` é alterado pelo atualizador. O script também roda solto: `powershell -File scripts\update.ps1 -Check|-Download|-Apply ...`. Para testes/espelhos, `GOW3_UPDATE_API` sobrescreve a URL da API de checagem.
 - Logs dos workers: `work\logs\launcher-lift.log`, `launcher-build.log`, `launcher-prepare.log`, `launcher-decrypt.log`; cada execução do runtime grava `work\logs\runtime-<timestamp>.log`.
 - O worker roda em segundo plano (`powershell -File scripts\<script>.ps1 ...`, janela oculta) e pode ser cancelado; o launcher continua utilizável.
-- Atalhos: `Ctrl+1..4` troca de seção, `Ctrl+Tab` alterna, `F5` atualiza o status, `Enter` na seção Início dispara **JOGAR** quando estiver pronto.
+- Atalhos: `Ctrl+1..5` troca de seção, `Ctrl+Tab` alterna, `F5` atualiza o status, `Enter` na seção Início dispara **JOGAR** quando estiver pronto.
 
 Linha de comando do launcher:
 
 ```
-Gow3Launcher.exe [--game <pasta>] [--tab 0..3] [--self-test [relatorio.txt]] [--version] [--help]
+Gow3Launcher.exe [--game <pasta>] [--tab 0..4] [--self-test [relatorio.txt]] [--version] [--help]
   --game <pasta>   usa a pasta do jogo apenas nesta execução (não altera o launcher.ini)
-  --tab <0..3>     abre em Início (0), Mods / Dublagem (1), Configurações (2) ou Gráficos (3)
-  --self-test      roda os 63 testes sem interface e grava o relatório (padrão: %TEMP%\gow3-launcher-selftest.txt)
+  --tab <0..4>     abre em Início (0), Mods / Dublagem (1), Configurações (2), Gráficos (3) ou Atualizações (4)
+  --self-test      roda os 78 testes sem interface e grava o relatório (padrão: %TEMP%\gow3-launcher-selftest.txt)
 ```
 
 ### Regras de detecção (o que o launcher aceita)
@@ -179,6 +183,7 @@ Todos ficam em `scripts\`; os parâmetros e exemplos estão no cabeçalho de cad
 | `build-all.ps1` | `prepare.ps1` + `build-launcher.ps1` | `-Elf`, `-Relift`, `-SkipLift`, `-NoSpu`, `-Jobs` |
 | `run.ps1` | Sem `-Runtime`: abre o launcher. Com `-Runtime`: roda o runtime no console | `-Runtime`, `-Elf`, `-VfsRoot`, `-Width`, `-Height` |
 | `decrypt-eboot.ps1` | Decripta `EBOOT.BIN` → `EBOOT.ELF` via `tools\decrypt_self.py` usando **o seu** arquivo de chaves | `-Keys` (obrigatório), `-EbootBin`, `-Out` |
+| `update.ps1` | Autoatualização do launcher: consulta a última release, baixa e confere o SHA-256 do EXE e troca/reinicia o launcher | `-Check`, `-Download`, `-Apply -NewExe <exe> -TargetExe <exe> -ParentPid <pid>`, `-State`, `-OutDir`, `-ApiUrl`, `-SelfDelete` |
 
 O `lift.ps1` procura o ELF nesta ordem: `-Elf` → `-GameDir` → `game\` → `game_dir` do `launcher.ini` → `launcher.ini` da raiz, aceitando `EBOOT.ELF`/`EBOOT.BIN` na raiz, em `USRDIR\` ou em `PS3_GAME\USRDIR\`.
 

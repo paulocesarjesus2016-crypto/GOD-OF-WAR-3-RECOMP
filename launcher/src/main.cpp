@@ -61,17 +61,20 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow)
         } else if (arg == L"--tab" && i + 1 < argc) {
             start_tab = _wtoi(argv[++i]);
         } else if (arg == L"--help" || arg == L"-h" || arg == L"/?") {
+            std::wstring ver = upd::CurrentVersion();
             PrintToConsole(
-                L"gow3-recomp launcher 0.2.1\n\n"
-                L"Uso: Gow3Launcher.exe [--game <pasta>] [--tab 0..3] [--self-test [relatorio.txt]]\n\n"
+                L"gow3-recomp launcher " + ver + L"\n\n" +
+                L"Uso: Gow3Launcher.exe [--game <pasta>] [--tab 0..4] [--self-test [relatorio.txt]]\n\n"
                 L"  --game <pasta>   usa a pasta informada como pasta do jogo nesta execucao\n"
-                L"  --tab <0..3>     abre em Jogar(0), Mods/Dublagem(1), Configuracoes(2) ou Graficos(3)\n"
+                L"  --tab <0..4>     abre em Jogar(0), Mods/Dublagem(1), Configuracoes(2), Graficos(3)\n"
+                L"                   ou Atualizacoes(4)\n"
                 L"  --self-test      roda os testes sem interface e grava um relatorio\n"
                 L"  --version        mostra a versao\n");
             if (argv) LocalFree(argv);
             return 0;
         } else if (arg == L"--version") {
-            PrintToConsole(L"gow3-recomp launcher 0.2.1 (runtime ps3recomp v0.20.0)\n");
+            PrintToConsole(L"gow3-recomp launcher " + std::wstring(upd::CurrentVersion()) +
+                           L" (runtime ps3recomp v0.20.0)\n");
             if (argv) LocalFree(argv);
             return 0;
         }

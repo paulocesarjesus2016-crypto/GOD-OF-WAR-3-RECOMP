@@ -2,9 +2,11 @@
 #include <string>
 #include "locate.h"
 #include "settings.h"
+#include "update.h"
 #include "util.h"
 
 enum class WorkerKind { None, Lifter, RuntimeBuild, PrepareAll, Decrypt };
+enum class UpdatePhase { Idle, Checking, Downloading, Applying };
 
 // Everything the launcher knows at runtime: settings, located game, build
 // status and the child processes (runtime / preparation worker).
@@ -34,12 +36,23 @@ struct AppState {
     DWORD runtime_exit_code = 0;
     std::wstring runtime_log;
 
+    // self-update (GitHub releases via the embedded update.ps1)
+    std::wstring update_state_path; // <root>\work\update-state.ini
+    std::wstring update_out_dir;    // <root>\work\update
+    std::wstring update_log;        // <root>\work\logs\launcher-update.log
+    upd::Info update_info;          // last check result (state file or newest run)
+    UpdatePhase update_phase = UpdatePhase::Idle;
+    HANDLE update_proc = nullptr;
+    DWORD update_exit_code = 0;
+    bool update_manual = false;     // true when the current check was requested by the user
+    bool update_relaunch = false;   // UI closes the window so update.ps1 -Apply can swap the EXE
+
     // transient UI message
     std::wstring toast;
     DWORD toast_until = 0;
 
     int log_scroll = 0;         // legacy: lines scrolled up (no longer used by the UI)
-    int start_tab = 0;          // --tab N (0 Jogar, 1 Mods/Dublagem, 2 Configurações, 3 Gráficos)
+    int start_tab = 0;          // --tab N (0 Jogar, 1 Mods/Dublagem, 2 Configurações, 3 Gráficos, 4 Atualizações)
 
     bool Init(std::wstring& err);
     void SaveSettingsFile();
@@ -56,6 +69,15 @@ struct AppState {
     bool StartWorker(WorkerKind kind, std::wstring& err);
     void CancelWorker();
     void Poll();
+
+    // self-update actions
+    bool UpdateBusy() const { return update_phase != UpdatePhase::Idle; }
+    bool UpdateAvailable() const { return update_info.HasUpdate(); }
+    bool StartUpdateCheck(bool manual);
+    bool StartUpdateDownload();
+    bool StartUpdateApply(const std::wstring& new_exe);
+    void PollUpdate();
+    bool SpawnUpdateScript(const std::wstring& extra_args, UpdatePhase phase, std::wstring& err);
 
     bool WorkerActive() const { return worker != WorkerKind::None; }
     bool RuntimeActive() const { return runtime_proc != nullptr; }
