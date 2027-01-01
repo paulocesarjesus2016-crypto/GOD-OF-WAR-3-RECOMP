@@ -13,9 +13,10 @@ CMake/Ninja em `C:\mingw64\mingw64\bin`, SDK `ps3recomp v0.20.0` (SHA-256
 | Smoke do SDK (`make_smoke_elf.py` → `lift` sintético → `build-runtime.ps1` → executar) | Lift do smoke gerou `work\smoke-lift\{ppu_recomp.h, smoke_recomp.c}`; runtime compilou (175/175 alvos, ~3 min) em `build\smoke-runtime\Gow3Recomp.exe`; execução real: backend **D3D12** inicializou na RTX 3060, 3 frames renderizados, `[smoke] PASS`, código de saída 0 |
 | `scripts\lift.ps1` — caminho de erro | Com um ELF mínimo sem funções (`work\smoke\smoke.elf`): `ppu_loader` OK e `ppu_lifter` retorna "No functions found"; o script trata e mostra a mensagem sem stack trace |
 | `scripts\lift.ps1` — caminho de sucesso | Testado com um EBOOT.ELF real de PS3 de outro título (PlayStation All-Stars Battle Royale, 13,2 MB, só para validar o pipeline) usando `-FunctionsJson` com 12 funções, `-ChunkLines 10000 -Jobs 4 -NoSpu`. Resultado na seção "Validação do lift" abaixo |
-| `scripts\build-launcher.ps1` | `build\launcher\Gow3Launcher.exe` (~510 KB) compilado e linkado sem erros nem warnings |
+| `scripts\build-launcher.ps1` | `build\launcher\Gow3Launcher.exe` (~617 KB) compilado e linkado sem erros nem warnings; `launcher\assets\hero.jpg` copiada para `build\launcher\assets\` (só imagens de fundo; áudio do usuário não é copiado) |
 | `Gow3Launcher.exe --self-test` | **59 passaram, 0 falharam** (ver `work\logs\selftest.txt`; o arquivo é gerado de novo a cada execução) |
-| Interface do launcher | Executado de verdade com `--game work\demo-dump --tab 0..3`; as 4 abas foram capturadas via `PrintWindow` (Início, Preparação, Configurações, Log) e revisadas visualmente |
+| Interface do launcher | Executada de verdade com `--game` apontando para jogos sintéticos locais e sem jogo; as 4 seções foram capturadas via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos), revisadas visualmente, e os cliques de troca de aba, resolução, toast e fechar foram exercitados por mensagens Win32. O hover não foi comprovado por `PostMessage` (o `TrackMouseEvent(TME_LEAVE)` dispara `WM_MOUSELEAVE` porque o cursor físico não está na janela) — a validação de hover com cursor real não foi feita. A arte de fundo é `launcher\assets\hero.jpg` (Kratos) com fallback procedural vetorial |
+| Música de fundo (`music.cpp`) | Teste isolado com `music.mp3` (arquivo local de 8 min 39 s, fora do git): `Start`/`FindFile` OK, MCI reportou `playing` e posição avançando (1445 ms após 1,5 s); com um WAV sintético de 600 ms, `Tick` reiniciou a faixa ao terminar. No launcher: botão **MÚSICA** aceso com o MP3 presente, alternar desliga/religa e grava `music=0/1` no `launcher.ini`, e sem arquivo o botão só mostra o aviso (não grava `music=1`) |
 | `scripts\decrypt-eboot.ps1` / `tools\decrypt_self.py` | Não executado com um SELF real (não há EBOOT.BIN de GOW3 nem arquivo de chaves nesta máquina). O script foi apenas verificado por análise estática e parse do PowerShell |
 
 ### Validação do lift
@@ -104,11 +105,11 @@ TITLE_ID/região e se não há avisos.
 powershell -ExecutionPolicy Bypass -File scripts\decrypt-eboot.ps1 -Keys "C:\seu\scetool_keys.txt" -EbootBin "D:\dump\PS3_GAME\USRDIR\EBOOT.BIN" -Out "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF"
 ```
 
-ou no launcher: **Preparação → Chaves… → Decriptar…**.
+ou no launcher: **Mods / Dublagem → Chaves… → Decriptar…**.
 
 ### Fase 2 — Lift
 
-Pelo launcher (**Preparação → Liftar**) ou:
+Pelo launcher (**Mods / Dublagem → Liftar**) ou:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -Elf "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF" -Jobs 8

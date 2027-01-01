@@ -22,9 +22,9 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 |---|---|
 | `scripts/setup.ps1` (SDK + `.venv`) | Verificado nesta máquina: SDK v0.20.0 (SHA-256 conferido), deps Python instaladas |
 | Build do runtime com o template do SDK | Verificado com o lift sintético de `make_smoke_elf.py`: `Gow3Recomp.exe` compilado, D3D12 inicializou na RTX 3060, 3 frames, `[smoke] PASS` |
-| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (~510 KB) |
+| Launcher (`scripts/build-launcher.ps1`) | Compila e linka sem erros nem warnings: `build/launcher/Gow3Launcher.exe` (~617 KB); `launcher\assets\hero.jpg` é copiada para `build\launcher\assets\` |
 | Self-test do launcher (`--self-test`) | **59/59** verificações passando (sem interface) |
-| Interface do launcher | 4 abas renderizadas e capturadas em execução real (Início, Preparação, Configurações, Log) |
+| Interface do launcher | 4 seções renderizadas e capturadas em execução real via `PrintWindow` (Início, Mods / Dublagem, Configurações, Gráficos), com a arte de fundo do Kratos (`launcher/assets/hero.jpg`), fallback procedural vetorial e o botão **MÚSICA** na barra de título (trilha de fundo em loop via MCI/`winmm`, ligada por padrão quando há arquivo de áudio local) |
 | `scripts/lift.ps1` | Caminho de erro testado (ELF sem funções) e caminho de sucesso testado com um EBOOT.ELF real de PS3 de outro título (12 funções de entrada → 5068 funções, 1243 chunks, ~1,02 GB, 4 min 26 s, `gen_hle_nids` com 1244 handlers); artefatos apagados depois. O build do runtime com esse lift não foi executado (grande demais); lift/boot de GOW3 não foram executados (sem dump) |
 | Lift + boot de **God of War III** | **Não executado**: não há dump PS3 de GOW3 nesta máquina. Este é o próximo passo para quem tiver o dump |
 
@@ -37,7 +37,9 @@ Detalhes em [`docs/status-e-roadmap.md`](docs/status-e-roadmap.md).
 ```
 gow3-recomp/
 ├─ launcher/
-│  └─ src/            launcher C++ (Win32 + GDI+): util, sfo, settings, locate, app, ui, main, selftest
+│  ├─ src/            launcher C++ (Win32 + GDI+): util, sfo, settings, locate, app, ui, music, main, selftest
+│  └─ assets/         hero.jpg (arte de fundo do Kratos, versionada — copiada para build\launcher\assets);
+│                     music.* (trilha de fundo opcional do usuário — ignorada pelo git)
 ├─ runtime/           runtime do jogo (Gow3Recomp), derivado de templates/project do ps3recomp
 │  ├─ CMakeLists.txt  defaults: sdk/ps3recomp, work/recomp, work/spu/lifted
 │  ├─ main.cpp        runner: EBOOT + VFS, janela D3D12 (GOW3_WIDTH/HEIGHT, PS3_TITLE)
@@ -105,27 +107,33 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 
 ## Launcher
 
-`build\launcher\Gow3Launcher.exe` — janela Win32 desenhada com GDI+, 4 abas, DPI-aware
-(por monitor), tema escuro.
+`build\launcher\Gow3Launcher.exe` — janela Win32 sem moldura desenhada com GDI+
+(DPI-aware por monitor), tema escuro, barra lateral de vidro com status do jogo e
+navegação por 4 seções. O fundo é a arte do Kratos (`launcher\assets\hero.jpg`,
+também copiada para `build\launcher\assets\`), com os cartões de conteúdo em vidro
+translúcido para a arte aparecer atrás. Na barra de título ficam os indicadores
+**MÚSICA** (trilha de fundo) e **ONLINE**, além de minimizar, maximizar e fechar.
 
-| Aba | O que faz |
+| Seção | O que faz |
 |---|---|
-| **Início** | Cartão do jogo (título, TITLE_ID, região, versão, categoria, pasta, executável, SHA-256), avisos, próximos passos, cartão de prontidão, log recente e botões **JOGAR**, **Preparar (lift + runtime)**, **Logs**, **Alterar pasta…**, **Abrir** |
-| **Preparação** | 1) Decriptar `EBOOT.BIN` (opcional, botão `Chaves…`), 2) Lift PPU + SPU, 3) Compilar runtime, 4) Preparar tudo — com saída ao vivo, barra de progresso e **Cancelar** |
-| **Configurações** | Pasta do jogo (com "Detectar" → `game\`), override de ELF (avançado), arquivo de chaves (scetool), resolução (1280×720, 1600×900, 1920×1080, 2560×1440) e informações de caminhos |
-| **Log** | Log atual (do worker ativo, do runtime em execução ou o mais recente em `work\logs`), rolagem pela roda do mouse, "Atualizar", "Abrir pasta" |
+| **Início** | Botão **JOGAR**, cartão do jogo (título, TITLE_ID, região, versão, categoria, pasta, executável, SHA-256), **Próximos passos** (Localizar o jogo, Decriptar EBOOT.BIN, Lift PPU + SPU, Compilar o runtime, com botões **Alterar pasta…**, **Abrir**, **Preparar tudo**, **Liftar**, **Compilar**), **Saída recente** (log atual, **Abrir pasta**, **Atualizar**) |
+| **Mods / Dublagem** | 1) Decriptar `EBOOT.BIN` (opcional, botão `Chaves…`), 2) Lift PPU + SPU, 3) Compilar runtime, 4) Preparar tudo — com saída ao vivo, barra de progresso e **Cancelar** |
+| **Configurações** | Pasta do jogo (com **Alterar pasta…** e **Detectar** → `game\`), Executável ELF (override avançado), Arquivo de chaves (scetool) e informações de caminhos (Launcher, Runtime, Lift, Logs, SDK, Projeto, Chaves) |
+| **Gráficos** | Resolução da janela (1280×720, 1600×900, 1920×1080, 2560×1440), notas de renderização (D3D12/RSX) e cartão **Agora** (resolução, runtime, lift, jogo, backend) |
 
 - Configurações são gravadas em `build\launcher\launcher.ini` (UTF-8, ao lado do EXE).
+- Arte de fundo: o launcher procura, nesta ordem, `kratos.png/.jpg/.jpeg/.bmp`, `hero.png/.jpg/.jpeg/.bmp` e `background.png/.jpg/.jpeg/.bmp` ao lado do EXE, em `assets\` ao lado do EXE e em `launcher\assets\`. Sem nenhuma imagem, desenha a arte procedural vetorial (Kratos, lâminas do exílio, templos, relâmpagos).
+- Música de fundo (`music=1` no `launcher.ini`, padrão ligada): o botão **MÚSICA** na barra de título liga/desliga a trilha em loop (MCI/`winmm`, `music.cpp`). O launcher procura `music.*`, `theme.*`, `bgm.*` ou `gow3.*` (`.mp3` antes de `.wav`) em `launcher\assets\`, em `assets\` ao lado do EXE e ao lado do EXE; sem arquivo, o botão só mostra o aviso e não liga. **Nenhum áudio é incluído no repositório** — o `.gitignore` ignora `launcher/assets/{music,theme,bgm,gow3}.*`, então para tocar a sua faixa coloque o arquivo aí (ou ao lado do EXE); o `build-launcher.ps1` copia só as imagens de fundo para `build\launcher\assets\`.
 - Logs dos workers: `work\logs\launcher-lift.log`, `launcher-build.log`, `launcher-prepare.log`, `launcher-decrypt.log`; cada execução do runtime grava `work\logs\runtime-<timestamp>.log`.
 - O worker roda em segundo plano (`powershell -File scripts\<script>.ps1 ...`, janela oculta) e pode ser cancelado; o launcher continua utilizável.
-- Atalhos: `Ctrl+1..4` troca de aba, `Ctrl+Tab` alterna, `F5` atualiza o status, `Enter` na aba Início dispara **JOGAR** quando estiver pronto.
+- Atalhos: `Ctrl+1..4` troca de seção, `Ctrl+Tab` alterna, `F5` atualiza o status, `Enter` na seção Início dispara **JOGAR** quando estiver pronto.
 
 Linha de comando do launcher:
 
 ```
 Gow3Launcher.exe [--game <pasta>] [--tab 0..3] [--self-test [relatorio.txt]] [--version] [--help]
   --game <pasta>   usa a pasta do jogo apenas nesta execução (não altera o launcher.ini)
-  --tab <0..3>     abre em Início (0), Preparação (1), Configurações (2) ou Log (3)
+  --tab <0..3>     abre em Início (0), Mods / Dublagem (1), Configurações (2) ou Gráficos (3)
   --self-test      roda os 59 testes sem interface e grava o relatório (padrão: %TEMP%\gow3-launcher-selftest.txt)
 ```
 
@@ -183,7 +191,7 @@ powershell -ExecutionPolicy Bypass -File scripts\decrypt-eboot.ps1 -Keys "C:\seu
 ```
 
 Também funciona com o `EBOOT.ELF` já extraído pelo RPCS3 (é o caminho recomendado).
-O launcher usa o mesmo script (aba **Preparação → Chaves… → Decriptar…**).
+O launcher usa o mesmo script (seção **Mods / Dublagem → Chaves… → Decriptar…**).
 
 ---
 
@@ -212,4 +220,6 @@ Detalhes de toolchain em [`docs/build.md`](docs/build.md).
 
 - **ps3recomp** — MIT, sp00nznet (SDK em `sdk/ps3recomp`, runtime base, ferramentas de lift).
 - **tools/decrypt_self.py** — MIT, de sp00nznet/twistedmetal (sem chaves embutidas).
+- **launcher/assets/hero.jpg** — ilustração de fundo do launcher (Kratos) fornecida pelo autor do projeto; é arte própria do launcher, não é asset extraído do jogo.
+- **Música de fundo** — não é distribuída com o projeto. Se houver um `music.mp3`/`music.wav` local em `launcher\assets\`, ele é um arquivo do próprio usuário, ignorado pelo git; os direitos continuam sendo dos respectivos titulares.
 - God of War III é marca e obra da Sony Interactive Entertainment / Santa Monica Studio. Este projeto não distribui nem contém qualquer material do jogo.

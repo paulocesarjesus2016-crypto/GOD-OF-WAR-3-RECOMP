@@ -2,6 +2,7 @@
 #include <bcrypt.h>
 #include <cstdarg>
 #include <cstdio>
+#include <ctime>
 #include <cwctype>
 #include <vector>
 
@@ -499,6 +500,47 @@ std::wstring GetEnvVar(const wchar_t* name)
 DWORD TickNow()
 {
     return (DWORD)GetTickCount64();
+}
+
+int64_t UnixNow()
+{
+    return (int64_t)std::time(nullptr);
+}
+
+std::wstring FormatPlaytime(uint64_t seconds)
+{
+    uint64_t minutes = seconds / 60u;
+    if (minutes < 1) return L"0MIN";
+    if (minutes < 60) return std::to_wstring(minutes) + L"MIN";
+    uint64_t hours = minutes / 60u;
+    uint64_t rem = minutes % 60u;
+    if (rem == 0) return std::to_wstring(hours) + L"H";
+    return std::to_wstring(hours) + L"H " + std::to_wstring(rem) + L"MIN";
+}
+
+static bool IsLeapYear(int y)
+{
+    return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+}
+
+std::wstring FormatLastAccess(int64_t utc_seconds, int64_t now_utc)
+{
+    if (utc_seconds <= 0) return L"NUNCA";
+    std::time_t t = (std::time_t)utc_seconds;
+    std::time_t n = (std::time_t)now_utc;
+    std::tm lt{}, ln{};
+    if (localtime_s(&lt, &t) != 0 || localtime_s(&ln, &n) != 0) return L"\u2014";
+    if (lt.tm_year == ln.tm_year && lt.tm_yday == ln.tm_yday) return L"HOJE";
+    bool yesterday = false;
+    if (lt.tm_year == ln.tm_year) {
+        yesterday = (ln.tm_yday - lt.tm_yday == 1);
+    } else if (lt.tm_year == ln.tm_year - 1 && ln.tm_yday == 0) {
+        yesterday = (lt.tm_yday == (IsLeapYear(lt.tm_year + 1900) ? 365 : 364));
+    }
+    if (yesterday) return L"ONTEM";
+    wchar_t buf[32];
+    swprintf_s(buf, L"%02d/%02d/%04d", lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900);
+    return buf;
 }
 
 }  // namespace util

@@ -285,7 +285,7 @@ bool LocateGame(const std::wstring& input, GameLocation& out)
         out.ok = false;
         out.needs_decrypt = true;
         out.bin_path = chosenBinSelf;
-        out.problem = L"EBOOT.BIN criptografado (SELF). Decripte com o arquivo de chaves (aba Preparação) ou copie o EBOOT.ELF extraído pelo RPCS3 para a pasta USRDIR.";
+        out.problem = L"EBOOT.BIN criptografado (SELF). Decripte com o arquivo de chaves (Mods / Dublagem) ou copie o EBOOT.ELF extraído pelo RPCS3 para a pasta USRDIR.";
         FillLayoutAndSfo(out.bin_path, out);
         return false;
     }

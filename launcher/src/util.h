@@ -55,5 +55,10 @@ std::wstring QuoteArg(const std::wstring& a);   // Windows command-line quoting
 void SetEnvVar(const wchar_t* name, const std::wstring& value);
 std::wstring GetEnvVar(const wchar_t* name);
 DWORD TickNow();
+int64_t UnixNow();                   // seconds since 1970-01-01 UTC
+
+// --- play stats (launcher) ------------------------------------------------------
+std::wstring FormatPlaytime(uint64_t seconds);    // "0MIN", "42MIN", "42H", "42H 10MIN"
+std::wstring FormatLastAccess(int64_t utc_seconds, int64_t now_utc);  // "NUNCA", "HOJE", "ONTEM", "31/12/2026"
 
 }  // namespace util

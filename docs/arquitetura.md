@@ -36,17 +36,18 @@ C++20, Win32 + GDI+ (`#include <objidl.h>` antes de `<gdiplus.h>`), compilado co
 |---|---|
 | `util.h/.cpp` | Caminhos (`Join`, `Parent`, `FileName`, `ExeDir`, `EnsureDir`), UTF-8/OEM, **SHA-256 via bcrypt**, `ReadTailText` (tail eficiente de log UTF-8), `QuoteArg`, formatação (`Format`), timestamps |
 | `sfo.h/.cpp` | Parser de `PARAM.SFO` (`\0PSF`, formato 0x0404/0x0204, tabela de chaves/valores com verify de limites, rejeita truncado/offset inválido/magic errado). TITLE_IDs conhecidos: `BCUS98231`, `BCES00533` |
-| `settings.h/.cpp` | `Settings` (game_dir, elf_override, keys_path, width/height) + INI `key=value` UTF-8 em `build\launcher\launcher.ini`; `LoadKeyValues` lê `work\lift-state.ini` |
+| `settings.h/.cpp` | `Settings` (game_dir, elf_override, keys_path, music, width/height) + INI `key=value` UTF-8 em `build\launcher\launcher.ini`; `LoadKeyValues` lê `work\lift-state.ini` |
 | `locate.h/.cpp` | `LocateGame(input)`: aceita pasta ou arquivo, BFS até 4 níveis, ignora pastas de trabalho, classifica executáveis (`PS3 PPU`, `SELF`, `ELF x86-64/PS4`, `outro`), lê `PARAM.SFO`, deriva layout (`ok`, `needs_decrypt`, `vfs_root`, avisos, `problem`). `QueryRuntimeStatus`: EXE do runtime, `work\recomp\ppu_recomp.h`, contagem de fontes PPU, `work\lift-state.ini` e conferência de hash |
 | `app.h/.cpp` | `AppState`: `Init/Refresh`, seletores de jogo/ELF/chaves/resolução, `Preconditions`/`CanPlay`, `LaunchRuntime` (monta ambiente `GOW3_*`/`PS3_*`, log redirecionado em `work\logs\runtime-<timestamp>.log`, `CREATE_NO_WINDOW`), `StartWorker`/`CancelWorker`/`Poll` para as 4 tarefas em segundo plano, toast, leitura do log atual |
-| `ui.h/.cpp` | Janela Win32 + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), abas Início/Preparação/Configurações/Log, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse no Log, timer de 250 ms chamando `Poll`, atalhos |
+| `ui.h/.cpp` | Janela Win32 sem moldura + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), barra lateral com status do jogo e 4 seções (Início, Mods / Dublagem, Configurações, Gráficos), barra de título com alternador **MÚSICA** (MCI) e pill **ONLINE**, arte de fundo em bitmap (Kratos) com cartões de vidro translúcido (`GlassH`) e fallback procedural vetorial, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse na saída, timer de 250 ms chamando `Poll` e `music::Tick`, atalhos |
+| `music.h/.cpp` | Trilha de fundo em loop via MCI (`mciSendStringW`, `winmm.lib`): `FindFile` procura `music/theme/bgm/gow3` (`.mp3` antes de `.wav`) em `launcher\assets`, `assets\` ao lado do EXE e ao lado do EXE; `Start`/`Stop`/`Playing`/`Tick` (recomeça quando o MCI reporta `stopped`). Nenhum áudio é embutido nem versionado |
 | `main.cpp` | `wWinMain`: `--self-test`, `--game`, `--tab`, `--help`, `--version`; inicializa COM STA, common controls, GDI+, DPI awareness e `AppState` |
 | `selftest.h/.cpp` | 59 verificações sem interface (util, SFO, INI, `LocateGame`, `QueryRuntimeStatus`, `AppState`, `ReadTailText`) gravando relatório texto e retornando 0/1 |
 
 Decisões do launcher:
 
 - **Sem toolkit de UI externo**: só Win32, GDI+ e COM (`IFileOpenDialog`), o que
-  resulta num EXE de ~510 KB sem dependências além das DLLs do Windows.
+  resulta num EXE de ~617 KB sem dependências além das DLLs do Windows.
 - **Sem threads para trabalho**: cada tarefa é um processo PowerShell oculto
   (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\<script>.ps1 …`).
   O launcher acompanha por polling do handle do processo e do log

@@ -64,10 +64,15 @@ Settings LoadSettings(const std::wstring& path, const std::wstring& root)
     if (!g.empty()) s.game_dir = g;
     s.elf_override = get(L"elf_override");
     s.keys_path = get(L"keys_path");
+    s.music = (get(L"music") == L"0") ? 0 : 1;
     int w = _wtoi(get(L"width").c_str());
     int h = _wtoi(get(L"height").c_str());
     if (w >= 320 && w <= 7680) s.width = w;
     if (h >= 240 && h <= 4320) s.height = h;
+    int64_t lp = _wtoi64(get(L"last_play_utc").c_str());
+    if (lp > 0) s.last_play_utc = lp;
+    int64_t ps = _wtoi64(get(L"played_seconds").c_str());
+    if (ps > 0) s.played_seconds = (uint64_t)ps;
     return s;
 }
 
@@ -77,8 +82,11 @@ bool SaveSettings(const std::wstring& path, const Settings& s)
         { L"game_dir", s.game_dir },
         { L"elf_override", s.elf_override },
         { L"keys_path", s.keys_path },
+        { L"music", std::to_wstring(s.music ? 1 : 0) },
         { L"width", std::to_wstring(s.width) },
         { L"height", std::to_wstring(s.height) },
+        { L"last_play_utc", std::to_wstring(s.last_play_utc) },
+        { L"played_seconds", std::to_wstring(s.played_seconds) },
     };
     return SaveKeyValues(path, items);
 }

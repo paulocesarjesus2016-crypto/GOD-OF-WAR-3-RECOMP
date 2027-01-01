@@ -62,16 +62,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow)
             start_tab = _wtoi(argv[++i]);
         } else if (arg == L"--help" || arg == L"-h" || arg == L"/?") {
             PrintToConsole(
-                L"gow3-recomp launcher 0.1.0\n\n"
+                L"gow3-recomp launcher 0.2.0\n\n"
                 L"Uso: Gow3Launcher.exe [--game <pasta>] [--tab 0..3] [--self-test [relatorio.txt]]\n\n"
                 L"  --game <pasta>   usa a pasta informada como pasta do jogo nesta execucao\n"
-                L"  --tab <0..3>     abre em Inicio(0), Preparacao(1), Configuracoes(2) ou Log(3)\n"
+                L"  --tab <0..3>     abre em Jogar(0), Mods/Dublagem(1), Configuracoes(2) ou Graficos(3)\n"
                 L"  --self-test      roda os testes sem interface e grava um relatorio\n"
                 L"  --version        mostra a versao\n");
             if (argv) LocalFree(argv);
             return 0;
         } else if (arg == L"--version") {
-            PrintToConsole(L"gow3-recomp launcher 0.1.0 (runtime ps3recomp v0.20.0)\n");
+            PrintToConsole(L"gow3-recomp launcher 0.2.0 (runtime ps3recomp v0.20.0)\n");
             if (argv) LocalFree(argv);
             return 0;
         }
@@ -103,7 +103,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow)
         if (!app.Init(err)) {
             MessageBoxW(nullptr, (L"Falha ao iniciar o launcher: " + err).c_str(), L"gow3-recomp", MB_ICONERROR | MB_OK);
         } else {
-            if (!game_override.empty()) app.SetGameDir(game_override);
+            if (!game_override.empty()) app.SetGameDirTransient(game_override);
             app.start_tab = start_tab;
             rc = RunLauncherWindow(hInst, app, nCmdShow);
         }

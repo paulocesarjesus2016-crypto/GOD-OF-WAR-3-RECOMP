@@ -136,6 +136,13 @@ function Invoke-CmdFile {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
+        $logDir = Split-Path -Parent $LogPath
+        if ($logDir -and -not (Test-Path -LiteralPath $logDir)) {
+            New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        }
+        # Tee-Object does not touch the file when the command prints nothing, so
+        # truncate it first to avoid showing a stale log from an earlier build.
+        [IO.File]::WriteAllText($LogPath, '')
         & cmd.exe /c "`"$CmdFile`"" 2>&1 |
             ForEach-Object { "$_" } |
             Tee-Object -FilePath $LogPath |

@@ -22,7 +22,7 @@ if (-not $msvcEnv) { Fail 'Ambiente MSVC nao encontrado (Visual Studio Build Too
 if ($Clean -and (Test-Path $outDir)) { Remove-Item $outDir -Recurse -Force }
 New-Item -ItemType Directory -Force $objDir, $script:G3LogsDir | Out-Null
 
-$libs = 'user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib oleaut32.lib comdlg32.lib advapi32.lib comctl32.lib shlwapi.lib dwmapi.lib uuid.lib bcrypt.lib'
+$libs = 'user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib oleaut32.lib comdlg32.lib advapi32.lib comctl32.lib shlwapi.lib dwmapi.lib uuid.lib bcrypt.lib winmm.lib'
 $srcArgs = ($sources | ForEach-Object { "`"$_`"" }) -join ' '
 $compile = "`"$clang`" /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /W3 /Fe:`"$outExe`" /Fo:`"$objDir\\`" $srcArgs /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup $libs"
 
@@ -43,5 +43,15 @@ $code = Invoke-CmdFile -CmdFile $cmdFile -LogPath $log
 $sw.Stop()
 if ($code -ne 0) { Fail "Build do launcher falhou (codigo $code). Log: $log" }
 if (-not (Test-Path $outExe)) { Fail "Compilador terminou mas $outExe nao existe." }
+# arte de fundo (hero.jpg) ao lado do EXE, para a pasta build\launcher ficar autocontida
+$assetsDir = Join-Path $script:G3Root 'launcher\assets'
+if (Test-Path $assetsDir) {
+    $dstAssets = Join-Path $outDir 'assets'
+    New-Item -ItemType Directory -Force $dstAssets | Out-Null
+    # so as imagens de fundo; musica de fundo e do usuario e nao e copiada
+    foreach ($pat in @('hero.*', 'kratos.*', 'background.*')) {
+        Copy-Item (Join-Path $assetsDir $pat) $dstAssets -Force -ErrorAction SilentlyContinue
+    }
+}
 Write-Host ''
 Write-Ok ("Launcher compilado em {0:mm\:ss}: {1} ({2:N0} KB)" -f $sw.Elapsed, $outExe, ((Get-Item $outExe).Length / 1KB))

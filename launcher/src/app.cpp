@@ -114,6 +114,15 @@ bool AppState::Init(std::wstring& err)
 void AppState::SaveSettingsFile()
 {
     util::EnsureParentDir(ini_path);
+    if (transient_game) {
+        // --game vale só para esta execução: grava os valores persistidos,
+        // mantendo apenas o que não veio do override transitório.
+        Settings saved = settings;
+        saved.game_dir = persisted_settings.game_dir;
+        saved.elf_override = persisted_settings.elf_override;
+        SaveSettings(ini_path, saved);
+        return;
+    }
     SaveSettings(ini_path, settings);
 }
 
@@ -129,9 +138,19 @@ void AppState::Refresh()
 
 void AppState::SetGameDir(const std::wstring& dir)
 {
+    transient_game = false;
     settings.game_dir = util::FullPath(util::Trim(dir));
     settings.elf_override.clear();
     SaveSettingsFile();
+    Refresh();
+}
+
+void AppState::SetGameDirTransient(const std::wstring& dir)
+{
+    if (!transient_game) persisted_settings = settings;
+    transient_game = true;
+    settings.game_dir = util::FullPath(util::Trim(dir));
+    settings.elf_override.clear();
     Refresh();
 }
 
@@ -160,12 +179,12 @@ bool AppState::Preconditions(std::wstring* why) const
 {
     std::wstring w;
     if (!loc.ok) {
-        w = loc.needs_decrypt ? L"EBOOT.BIN criptografado — decripte na aba Preparação."
+        w = loc.needs_decrypt ? L"EBOOT.BIN criptografado — decripte em Mods / Dublagem."
                               : (loc.problem.empty() ? L"Jogo não localizado." : loc.problem);
     } else if (!status.runtime_exe) {
-        w = L"Runtime não compilado (build\\runtime\\Gow3Recomp.exe). Use a aba Preparação.";
+        w = L"Runtime não compilado (build\\runtime\\Gow3Recomp.exe). Use Mods / Dublagem.";
     } else if (!status.lift_header) {
-        w = L"Lift ausente (work\\recomp\\ppu_recomp.h). Use a aba Preparação.";
+        w = L"Lift ausente (work\\recomp\\ppu_recomp.h). Use Mods / Dublagem.";
     } else if (status.lift.present && !status.lift_matches) {
         w = L"O lift em work\\recomp foi gerado para outro EBOOT.ELF (SHA-256 diferente). Refaça o lift.";
     }
@@ -219,6 +238,9 @@ bool AppState::LaunchRuntime(std::wstring& err)
     runtime_exit_code = 0;
     runtime_log = log;
     log_scroll = 0;
+    // Remember when the game was last launched (shown in the left panel).
+    settings.last_play_utc = util::UnixNow();
+    SaveSettingsFile();
     return true;
 }
 
@@ -361,7 +383,7 @@ void AppState::Poll()
                 default:                       ShowToast(L"Preparação concluída."); break;
             }
         } else {
-            ShowToast(util::Format(L"%s falhou (código %lu). Veja a aba Log.", WorkerLabel(kind).c_str(), (unsigned long)code), 7000);
+            ShowToast(util::Format(L"%s falhou (código %lu). Veja a saída em Mods / Dublagem.", WorkerLabel(kind).c_str(), (unsigned long)code), 7000);
         }
     }
     if (runtime_proc && WaitForSingleObject(runtime_proc, 0) == WAIT_OBJECT_0) {
@@ -370,7 +392,11 @@ void AppState::Poll()
         CloseHandle(runtime_proc);
         runtime_proc = nullptr;
         runtime_exit_code = code;
-        ShowToast(util::Format(L"Runtime encerrado (código %lu). Log em work\\logs.", (unsigned long)code), 6000);
+        // Accumulate play time (shown in the left panel and persisted in launcher.ini).
+        settings.played_seconds += ElapsedSeconds(runtime_start_tick);
+        SaveSettingsFile();
+        ShowToast(util::Format(L"Runtime encerrado (código %lu) • %s. Log em work\\logs.", (unsigned long)code,
+                               util::FormatPlaytime(settings.played_seconds).c_str()), 6000);
     }
 }
 

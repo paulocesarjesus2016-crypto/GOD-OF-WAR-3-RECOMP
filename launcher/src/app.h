@@ -13,6 +13,8 @@ struct AppState {
     std::wstring ini_path;      // <exe dir>\launcher.ini
     std::wstring logs_dir;      // <root>\work\logs
     Settings settings;
+    Settings persisted_settings;    // valores do launcher.ini (--game não persiste)
+    bool transient_game = false;    // true quando --game está ativo
     GameLocation loc;
     RuntimeStatus status;
 
@@ -36,13 +38,14 @@ struct AppState {
     std::wstring toast;
     DWORD toast_until = 0;
 
-    int log_scroll = 0;         // lines scrolled up in the Log tab
-    int start_tab = 0;          // --tab N (0 Início, 1 Preparação, 2 Configurações, 3 Log)
+    int log_scroll = 0;         // legacy: lines scrolled up (no longer used by the UI)
+    int start_tab = 0;          // --tab N (0 Jogar, 1 Mods/Dublagem, 2 Configurações, 3 Gráficos)
 
     bool Init(std::wstring& err);
     void SaveSettingsFile();
     void Refresh();
     void SetGameDir(const std::wstring& dir);
+    void SetGameDirTransient(const std::wstring& dir);
     void SetElfOverride(const std::wstring& elf);
     void SetKeysPath(const std::wstring& keys);
     void SetResolution(int w, int h);
