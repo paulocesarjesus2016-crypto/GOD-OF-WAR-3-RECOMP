@@ -14,7 +14,7 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 > (`launcher/assets/music.mp3` — créditos em Licenças), incluídas a pedido do autor.
 > Você precisa da sua própria cópia de God of War III (PS3) — disco ou backup legal.
 
-**Releases:** [v0.1.0 — Gow3Launcher.exe + SHA256SUMS.txt + código-fonte](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
+**Releases:** [v0.2.0 — Gow3Launcher.exe + hero.jpg + SHA256SUMS.txt + código-fonte](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.0) · [v0.1.0](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
 
 ---
 
