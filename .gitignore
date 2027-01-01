@@ -12,11 +12,6 @@ sdk/ps3recomp/
 # Dump do jogo e qualquer dado de jogo (nunca versionar)
 game/*
 !game/README.md
-# Audio de fundo colocado pelo usuario (copyright; nao versionar)
-launcher/assets/music.*
-launcher/assets/theme.*
-launcher/assets/bgm.*
-launcher/assets/gow3.*
 *.elf
 *.ELF
 *.bin

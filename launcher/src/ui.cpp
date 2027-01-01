@@ -2583,13 +2583,13 @@ void OnAction(HWND hwnd, int id)
                 a.SaveSettingsFile();
                 a.ShowToast(L"M\u00fasica desligada.", 2200);
             } else {
-                if (ui.music_path.empty() || !util::FileExists(ui.music_path)) ui.music_path = music::FindFile(a.root);
+                if (ui.music_path.empty() || !util::FileExists(ui.music_path)) ui.music_path = music::Resolve(a.root);
                 if (!ui.music_path.empty() && music::Start(ui.music_path)) {
                     a.settings.music = 1;
                     a.SaveSettingsFile();
                     a.ShowToast(L"M\u00fasica ligada.", 2200);
                 } else {
-                    a.ShowToast(L"Sem \u00e1udio: coloque music.mp3 (ou .wav) em launcher\\assets ou ao lado do EXE.", 5200);
+                    a.ShowToast(L"Sem \u00e1udio: n\u00e3o foi poss\u00edvel tocar a faixa embutida (ou coloque music.mp3 ao lado do EXE).", 5200);
                 }
             }
             break;
@@ -2835,7 +2835,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, 1);
-            music::Stop();
+            music::Shutdown();
             PostQuitMessage(0);
             return 0;
         case WM_ERASEBKGND:
@@ -3014,8 +3014,8 @@ int RunLauncherWindow(HINSTANCE hInst, AppState& app, int nCmdShow)
     if (!hwnd) { g_ui = nullptr; return 1; }
     ui.hwnd = hwnd;
 
-    // background music: auto-play when enabled and an audio file is present
-    ui.music_path = music::FindFile(app.root);
+    // background music: local file overrides, otherwise the embedded track
+    ui.music_path = music::Resolve(app.root);
     if (app.settings.music != 0 && !ui.music_path.empty()) music::Start(ui.music_path);
 
     // rounded corners + dark chrome on Windows 11 (no-ops on older versions)
@@ -3035,7 +3035,7 @@ int RunLauncherWindow(HINSTANCE hInst, AppState& app, int nCmdShow)
         DispatchMessageW(&msg);
     }
 
-    music::Stop();
+    music::Shutdown();
     delete ui.bg_cache;
     ui.bg_cache = nullptr;
     delete ui.hero;

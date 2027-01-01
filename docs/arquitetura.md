@@ -40,14 +40,14 @@ C++20, Win32 + GDI+ (`#include <objidl.h>` antes de `<gdiplus.h>`), compilado co
 | `locate.h/.cpp` | `LocateGame(input)`: aceita pasta ou arquivo, BFS até 4 níveis, ignora pastas de trabalho, classifica executáveis (`PS3 PPU`, `SELF`, `ELF x86-64/PS4`, `outro`), lê `PARAM.SFO`, deriva layout (`ok`, `needs_decrypt`, `vfs_root`, avisos, `problem`). `QueryRuntimeStatus`: EXE do runtime, `work\recomp\ppu_recomp.h`, contagem de fontes PPU, `work\lift-state.ini` e conferência de hash |
 | `app.h/.cpp` | `AppState`: `Init/Refresh`, seletores de jogo/ELF/chaves/resolução, `Preconditions`/`CanPlay`, `LaunchRuntime` (monta ambiente `GOW3_*`/`PS3_*`, log redirecionado em `work\logs\runtime-<timestamp>.log`, `CREATE_NO_WINDOW`), `StartWorker`/`CancelWorker`/`Poll` para as 4 tarefas em segundo plano, toast, leitura do log atual |
 | `ui.h/.cpp` | Janela Win32 sem moldura + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), barra lateral com status do jogo e 4 seções (Início, Mods / Dublagem, Configurações, Gráficos), barra de título com alternador **MÚSICA** (MCI) e pill **ONLINE**, arte de fundo em bitmap (Kratos) com cartões de vidro translúcido (`GlassH`) e fallback procedural vetorial, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse na saída, timer de 250 ms chamando `Poll` e `music::Tick`, atalhos |
-| `music.h/.cpp` | Trilha de fundo em loop via MCI (`mciSendStringW`, `winmm.lib`): `FindFile` procura `music/theme/bgm/gow3` (`.mp3` antes de `.wav`) em `launcher\assets`, `assets\` ao lado do EXE e ao lado do EXE; `Start`/`Stop`/`Playing`/`Tick` (recomeça quando o MCI reporta `stopped`). Nenhum áudio é embutido nem versionado |
+| `music.h/.cpp` | Trilha de fundo em loop via MCI (`mciSendStringW`, `winmm.lib`): a faixa vem embutida no EXE (recurso `RCDATA 101`, gerado por `llvm-rc` a partir de `launcher\assets\music.mp3`); `EmbeddedPath` extrai uma vez para `%TEMP%\gow3-recomp-bgm-<pid>.mp3`, `Resolve` prefere um arquivo local (`FindFile` em `launcher\assets`, `assets\` ao lado do EXE e ao lado do EXE) e cai no embutido; `Start`/`Stop`/`Playing`/`Tick` (recomeça quando o MCI reporta `stopped`); `Shutdown` para e apaga o temporário |
 | `main.cpp` | `wWinMain`: `--self-test`, `--game`, `--tab`, `--help`, `--version`; inicializa COM STA, common controls, GDI+, DPI awareness e `AppState` |
-| `selftest.h/.cpp` | 59 verificações sem interface (util, SFO, INI, `LocateGame`, `QueryRuntimeStatus`, `AppState`, `ReadTailText`) gravando relatório texto e retornando 0/1 |
+| `selftest.h/.cpp` | 62 verificações sem interface (util, SFO, INI, `LocateGame`, `QueryRuntimeStatus`, `AppState`, `ReadTailText`, áudio embutido) gravando relatório texto e retornando 0/1 |
 
 Decisões do launcher:
 
 - **Sem toolkit de UI externo**: só Win32, GDI+ e COM (`IFileOpenDialog`), o que
-  resulta num EXE de ~617 KB sem dependências além das DLLs do Windows.
+  resulta num EXE de ~14,6 MB (o MP3 embutido responde por ~14,3 MB) sem dependências além das DLLs do Windows.
 - **Sem threads para trabalho**: cada tarefa é um processo PowerShell oculto
   (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\<script>.ps1 …`).
   O launcher acompanha por polling do handle do processo e do log

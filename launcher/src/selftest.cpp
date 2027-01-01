@@ -4,6 +4,7 @@
 #include "locate.h"
 #include "settings.h"
 #include "app.h"
+#include "music.h"
 
 #include <cstdio>
 #include <cstring>
@@ -423,6 +424,17 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         std::wstring tail = util::ReadTailText(log, 3);
         R.Check(Contains(tail, L"ação concluída"), L"ReadTailText: UTF-8 preservado", tail);
         R.Check(Contains(tail, L"line 200") && !Contains(tail, L"line 197"), L"ReadTailText: somente as ultimas linhas", tail);
+    }
+
+    // --- embedded music ---------------------------------------------------------------
+    {
+        size_t emb_size = music::EmbeddedSize();
+        R.Check(music::HasEmbedded() && emb_size > 1000000, L"music: faixa embutida presente no EXE");
+        std::wstring emb = music::EmbeddedPath();
+        R.Check(!emb.empty() && util::FileExists(emb) && util::FileSize(emb) == emb_size,
+                L"music: faixa embutida extraida para arquivo temporario", emb);
+        music::Shutdown();
+        R.Check(emb.empty() || !util::FileExists(emb), L"music: arquivo temporario removido no Shutdown");
     }
 
     // --- report + cleanup ------------------------------------------------------------
