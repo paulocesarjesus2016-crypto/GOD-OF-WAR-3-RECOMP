@@ -12,6 +12,8 @@ runtime com `clang-cl` + Ninja e inicia o jogo com `Gow3Recomp.exe`.
 > decriptação ou conteúdo da Sony/SCE é incluído ou baixado. Você precisa da sua
 > própria cópia de God of War III (PS3) — disco ou backup legal.
 
+**Releases:** [v0.1.0 — Gow3Launcher.exe + SHA256SUMS.txt + código-fonte](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.1.0) · [todas as releases](https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases)
+
 ---
 
 ## Estado atual (o que foi verificado de verdade)
