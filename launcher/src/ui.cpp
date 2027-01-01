@@ -2893,6 +2893,11 @@ void OnAction(HWND hwnd, int id)
             ui.section = 0;
             ui.game_minimized = true;
             ui.game_focused = false;
+            // MCI (mpegvideo) playback can reactivate the launcher window and
+            // fight its minimized state while the game is running; close the
+            // track now and restart it when the runtime ends (settings.music
+            // keeps the user's preference on).
+            if (music::Active()) music::Stop();
             a.ShowToast(L"God of War III iniciado \u2014 feche o jogo para voltar ao launcher.", 5000);
             // Get out of the way: the game window opens right away (the
             // runtime creates it during boot, before the frame clock starts).
@@ -3376,6 +3381,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         ui.game_focused = false;
                         ShowWindow(hwnd, SW_RESTORE);
                         SetForegroundWindow(hwnd);
+                        if (a.settings.music != 0 && !music::Active()) {
+                            if (ui.music_path.empty() || !util::FileExists(ui.music_path)) ui.music_path = music::Resolve(a.root);
+                            if (!ui.music_path.empty()) music::Start(ui.music_path);
+                        }
                     }
                 }
                 bool active = a.WorkerActive() || a.RuntimeActive() || a.UpdateBusy() || !a.ActiveToast().empty();

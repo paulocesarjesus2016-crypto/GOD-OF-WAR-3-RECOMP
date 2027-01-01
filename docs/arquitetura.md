@@ -65,6 +65,8 @@ Decisões do launcher:
   launcher se minimiza e devolve o foco à janela do jogo; o patch do SDK também
   força `ShowWindow(hwnd, SW_SHOW)` + `SetForegroundWindow(hwnd)` em
   `create_window`, então a janela aparece mesmo se o runtime for lançado oculto.
+  Enquanto o jogo roda a música do launcher (MCI) é fechada e religada ao voltar,
+  porque o `mpegvideo` do MCI reativava a janela minimizada durante a execução.
 - **Nada de chaves embutidas**: `keys_path` é só um caminho informado pelo
   usuário e repassado ao `decrypt-eboot.ps1`.
 - **Autoatualização sem privilégios**: o launcher só baixa e troca o próprio
