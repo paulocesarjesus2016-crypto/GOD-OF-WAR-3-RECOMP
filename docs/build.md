@@ -17,7 +17,7 @@ Variáveis de ambiente opcionais:
 - `GOW3_CLANG_CL` — caminho completo do `clang-cl.exe`
 - `PORT_LLVM` — pasta raiz de um LLVM portátil (espera `bin\clang-cl.exe`)
 - `PORT_MSVC` — pasta com `env.bat` que configura o ambiente MSVC
-- (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `GOW3_FPS` (60..240, padrão 60), `PS3_TITLE`, `PS3_VFS_ROOT` (raiz do VFS: layout PC `<root>` com `data\` + `saves\`, ou legado com `PS3_GAME\USRDIR\`), `PS3_SAVES_ROOT` (pasta de saves; no layout PC o runtime aponta para `<root>\saves` e cria `trophies\`), `GOW3_ELF`, `GOW3_PATCH_DOF` / `GOW3_PATCH_MLAA` / `GOW3_PATCH_MB` (`0`/`1`, padrão `0`; só valem para o EBOOT 1.03 verificado), `GOW3_SHADER_CACHE_DIR` (cache persistente; o runtime mapeia para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento único; 0..3600), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`; por padrão é desligado), `D3D12_VSYNC=0` (o runtime já define sozinho quando `GOW3_FPS > 60` e a variável não existe), `RSX_NO_SHADER_DISK_CACHE=1` (desliga o cache em disco), `AUDIO_RATE=1` / `AUDIO_PEAK=1` / `PS3_MUTE=1` (diagnóstico de áudio do runtime)
+- (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `GOW3_FPS` (60..240, padrão 60), `PS3_TITLE`, `PS3_VFS_ROOT` (raiz do VFS: layout PC `<root>` com `data\` + `saves\`, ou legado com `PS3_GAME\USRDIR\`), `PS3_SAVES_ROOT` (pasta de saves; no layout PC o runtime aponta para `<root>\saves` e cria `trophies\`), `GOW3_ELF`, `GOW3_PATCH_DOF` / `GOW3_PATCH_MLAA` / `GOW3_PATCH_MB` (`0`/`1`, padrão `0`; só valem para o EBOOT 1.03 verificado), `GOW3_SHADER_CACHE_DIR` (cache persistente; o runtime mapeia para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento único; 0..3600), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`; por padrão é desligado), `CULL_OFF`, `CULL_FLIP`, `RT_FORCE_RGBA8` (compatibilidade visual RSX/D3D12 lida do backend por **presença**: o launcher só exporta `=1` quando o toggle correspondente está ligado; `CULL_OFF` desenha as duas faces, `CULL_FLIP` inverte o lado da frente, `RT_FORCE_RGBA8` força os render targets em RGBA8), `GOW3_THREAD_DUMP=1` (a cada 2,5 s imprime no stderr CPU/`cia`/`lr` da thread principal e estado das threads do PPU — diagnóstico), `D3D12_VSYNC=0` (o runtime já define sozinho quando `GOW3_FPS > 60` e a variável não existe), `RSX_NO_SHADER_DISK_CACHE=1` (desliga o cache em disco), `AUDIO_RATE=1` / `AUDIO_PEAK=1` / `PS3_MUTE=1` (diagnóstico de áudio do runtime)
 - `GOW3_UPDATE_API` — sobrescreve a URL da API usada por `update.ps1 -Check` (testes/espelhos; padrão: `https://api.github.com/repos/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/latest`)
 
 ## Por que `/MD`
@@ -65,7 +65,8 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\data
 
 | Arquivo | Descrição |
 |---|---|
-| `work\logs\lift-loader.log`, `lift-ppu.log`, `lift-hle-nids.log`, `lift-spu-extract.log`, `lift-spu.log` | saída de cada ferramenta do lift |
+| `work\logs\lift-loader.log`, `lift-ppu.log`, `lift-hle-nids.log`, `lift-spu-extract.log`, `lift-spu.log`, `lift-spu-extra.log` | saída de cada ferramenta do lift (o último é o `gow3_spu_extra.py`: PM WwsJob, template, 20 módulos brutos e os `*_register.c`) |
+| `work\spu\raw\`, `work\spu\pm\`, `work\spu\tmpl\` | blobs extraídos do EBOOT pelo `gow3_spu_extra.py` (módulos de job, PM WwsJob, template) + listas de funções detectadas |
 | `work\logs\build-runtime.log` | saída completa do CMake/Ninja/clang-cl |
 | `work\logs\build-runtime.cmd` | script `.cmd` gerado (chamada do `env.bat` + `cmake`) |
 | `work\logs\build-launcher.log`, `build-launcher.cmd` | idem para o launcher |
@@ -76,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\data
 | `work\shader-opt-state.ini` | estado da última otimização (`status`, ELF SHA-256, duração, quadros, contagem/tamanho do cache, erro) |
 | `work\logs\launcher-update.log` | saída da última execução de `scripts\update.ps1` (Check / Download / Apply) |
 | `work\update-state.ini`, `work\update\` | estado da última verificação de atualização e pacote baixado (`result.ini`, `apply.log`, `Gow3Launcher.exe`) |
-| `build\launcher\launcher.ini` | configurações do launcher (`width`/`height`, `fps`, `shader_cache`, `shader_opt_seconds`, `patch_dof`/`patch_mlaa`/`patch_mb`, `update_check=0/1`, `music`...) |
+| `build\launcher\launcher.ini` | configurações do launcher (`width`/`height`, `fps`, `shader_cache`, `shader_opt_seconds`, `precompile`, `patch_dof`/`patch_mlaa`/`patch_mb`, `vis_cull_off`/`vis_cull_flip`/`vis_force_rgba8`, `update_check=0/1`, `music`...) |
 
 O cache de shaders e o estado em `work\` são gerados pelo launcher/runtime e podem ser apagados a qualquer momento (o botão **Limpar cache** da aba Gráficos remove só os `V_*`/`P_*.bin` e o `shader-opt-state.ini`).
 
@@ -104,12 +105,13 @@ O cache de shaders e o estado em `work\` são gerados pelo launcher/runtime e po
 | Cache de shaders não parece ser usado | confira `[boot] shader cache: <pasta>` e `[shader-disk-cache] (d3d12) enabled dir=...` no log do runtime e se `shader_cache=1` no `launcher.ini` (com cache desligado o launcher passa `RSX_NO_SHADER_DISK_CACHE=1`); o cache é vinculado ao SHA-256 do EBOOT.ELF |
 | Patches (DoF/MLAA/Motion Blur) não têm efeito | os patches de instrução só existem para o EBOOT 1.03 (PPU hash `19724fde16a5b111b7b4d2a065f5dccaf8e01962`): o `lift.ps1` precisa ter rodado sem aviso de "sem patches verificados" (`patches=1` em `work\lift-state.ini`) e o runtime precisa logar `[boot] patches: DoF=1 MLAA=1 MotionBlur=1`; se logar `EBOOT nao e a versao 1.03 esperada - patches desativados`, o ELF não é o 1.03 |
 | FPS acima de 60 não é atingido / jogo acelerado | acima de 60 o runtime usa `D3D12_VSYNC=0` e acelera o relógio de quadros/vblank do GCM; a taxa real depende do hardware e jogos presos ao vblank podem rodar mais rápido. Teste 60 FPS para comparar; um `D3D12_VSYNC` definido no ambiente sempre tem prioridade |
-| SPU não liftado não roda (halt/erro de branch SPU) | o runtime desliga `SPU_INTERP_UNLIFTED` por padrão para não interpretar SPU não liftado; refaça o lift sem `-NoSpu` (padrão) ou use `GOW3_ALLOW_SPU_INTERP=1` apenas para diagnóstico |
+| SPU não liftado não roda (halt/erro de branch SPU) | o runtime desliga `SPU_INTERP_UNLIFTED` por padrão para não interpretar SPU não liftado; refaça o lift sem `-NoSpu` (padrão), que agora inclui o `gow3_spu_extra.py` (PM WwsJob, template, 20 módulos brutos), ou use `GOW3_ALLOW_SPU_INTERP=1` apenas para diagnóstico |
+| Faces faltando, culling invertido ou artefatos de render target | na aba **Gráficos**, cartão **CORREÇÕES VISUAIS (PATCHES E COMPATIBILIDADE)**, teste **Mostrar faces ocultas** (`CULL_OFF`), **Inverter culling** (`CULL_FLIP`) ou **Forçar RGBA8** (`RT_FORCE_RGBA8`) — valem na próxima vez que o jogo for iniciado; os toggles só exportam a variável quando ligados (o backend testa presença) |
 
 ## Testes
 
 ```powershell
-# Self-test do launcher (headless): 124 verificações
+# Self-test do launcher (headless): 132 verificações
 Start-Process build\launcher\Gow3Launcher.exe -ArgumentList '--self-test',"`"$PWD\work\logs\selftest.txt`"" -Wait -PassThru | Select-Object -ExpandProperty ExitCode
 Get-Content work\logs\selftest.txt -Encoding UTF8
 

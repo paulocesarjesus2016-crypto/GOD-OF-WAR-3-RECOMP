@@ -417,6 +417,42 @@ index 9023815..ce2d109 100644
                      dvp_x = dvp.TopLeftX; dvp_y = dvp.TopLeftY;
                      dvp_w = dvp.Width;    dvp_h = dvp.Height;
                      s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &dvp);
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 623f285..2b5ee78 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -2222,8 +2222,29 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
+         uint32_t end = base + ctx->resident_code[slot].size;
+         if (lsa < end && lsa + size > base) {
+             if (lsa < base || ea != ctx->resident_code[slot].source_ea + (lsa - base)) {
+-                ctx->resident_code[slot].image_id = 0;
+-                spu_dcache_residency_changed(ctx);
++                /* A module running inside this resident span may DMA its own
++                 * runtime data over its tail (e.g. raw job module 0x444C00
++                 * loading 16 bytes from RAM into LS 0x127E0 from pc 0x0D3BC).
++                 * That is not a new code image arriving: keep the residency
++                 * unless the incoming EA is itself a registered code source. */
++                int keep_self = 0;
++                {
++                    const uint32_t cpc = ctx->pc & SPU_LS_MASK;
++                    if (cpc >= base && cpc - base < ctx->resident_code[slot].size) {
++                        int incoming_src = 0;
++                        int nsrc0 = __atomic_load_n(&s_ovl_src_count, __ATOMIC_ACQUIRE);
++                        for (int i = 0; i < nsrc0; ++i)
++                            if (!s_ovl_src[i].has_sig && s_ovl_src[i].src_ea == ea) { incoming_src = 1; break; }
++                        if (!incoming_src) keep_self = 1;
++                    }
++                }
++                if (!keep_self) {
++                    ctx->resident_code[slot].image_id = 0;
++                    spu_dcache_residency_changed(ctx);
++                } else if (ctx->resident_code[slot].verify_state) {
++                    ctx->resident_code[slot].verify_state = SPU_OVERLAY_PENDING;
++                    spu_dcache_residency_changed(ctx);
++                }
+             } else if (ctx->resident_code[slot].verify_state) {
+                 ctx->resident_code[slot].verify_state = SPU_OVERLAY_PENDING;
+                 spu_dcache_residency_changed(ctx);
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
 index d884d0e..a801510 100644
 --- a/runtime/spu/spu_workload.c

@@ -205,6 +205,13 @@ if (-not $NoSpu) {
             '--out', (Join-Path $spuDir 'spu_workloads.c'), '--constructor'
         )
         Invoke-Py -Title "build_spu_workloads ($spuCount imagens SPU -> C)" -Arguments $spuArgs -LogName 'lift-spu.log'
+        $extraArgs = @(
+            (Join-Path $PSScriptRoot 'gow3_spu_extra.py'),
+            '--elf', $elfPath,
+            '--spu', (Join-Path $script:G3WorkDir 'spu'),
+            '--tools', $script:G3ToolsDir
+        )
+        Invoke-Py -Title 'gow3_spu_extra (WwsJob PM, template, 20 modulos brutos)' -Arguments $extraArgs -LogName 'lift-spu-extra.log'
     } else {
         Write-Warn 'Nenhum ELF SPU embutido no EBOOT.ELF; o runtime vai usar o interpretador SPU.'
     }

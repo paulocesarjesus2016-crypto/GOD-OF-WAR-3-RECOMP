@@ -10,6 +10,8 @@
 #     LFQueue, lembrar o taskset de cada wait object e medir pass em curso
 #   - layout PC: fallback de ps3_vfs_ps3game_fallback para <root>/data e
 #     PS3_SAVES_ROOT em cellSaveData/sceNpTrophy (<root>/saves + trophies)
+#   - resident_code (spu_channels): DMA de dados do proprio modulo SPU sobre
+#     o proprio span residente nao invalida o lift da imagem
 #   - cache persistente de shaders do backend D3D12 real (rsx_d3d12_backend):
 #     blobs DXBC em disco por hash do HLSL, com o mesmo nome V_/P_*.bin que o
 #     launcher conta em work\shadercache
@@ -33,7 +35,8 @@ $targets = @(
     'runtime\spu\spu_workload.c',
     'runtime\syscalls\sys_fs.c',
     'libs\system\cellSaveData.c',
-    'libs\network\sceNpTrophy.c'
+    'libs\network\sceNpTrophy.c',
+    'runtime\spu\spu_channels.c'
 )
 
 # O zip do SDK vem com CRLF e o patch usa LF: normaliza os arquivos alvo.
@@ -78,7 +81,7 @@ try {
     if ((Invoke-GitApply @($patch)) -ne 0) {
         Fail 'git apply falhou ao aplicar o patch do SDK.'
     }
-    Write-Ok 'Patch do SDK aplicado (7 arquivos)'
+    Write-Ok 'Patch do SDK aplicado (8 arquivos)'
 } finally {
     Pop-Location
 }

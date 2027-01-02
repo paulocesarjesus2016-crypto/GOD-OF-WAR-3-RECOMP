@@ -53,6 +53,17 @@ std::vector<wchar_t> BuildEnvironment(const std::vector<std::pair<std::wstring, 
     return block;
 }
 
+// Compatibility knobs of the RSX backend (rsx_d3d12_backend.c) are tested by
+// presence (getenv("CULL_OFF") != NULL), so they are only exported when the
+// launcher toggle is on -- never as "0".
+void AddVisualCompatOverrides(const Settings& s,
+                              std::vector<std::pair<std::wstring, std::wstring>>& overrides)
+{
+    if (s.vis_cull_off) overrides.push_back({ L"CULL_OFF", L"1" });
+    if (s.vis_cull_flip) overrides.push_back({ L"CULL_FLIP", L"1" });
+    if (s.vis_force_rgba8) overrides.push_back({ L"RT_FORCE_RGBA8", L"1" });
+}
+
 bool SpawnLogged(const std::wstring& application, std::wstring& cmdline, const std::wstring& cwd,
                  const std::wstring& log_path, const wchar_t* env_block, DWORD flags,
                  PROCESS_INFORMATION& pi, std::wstring& err, WORD show_window = SW_HIDE)
@@ -246,6 +257,7 @@ bool AppState::LaunchRuntime(std::wstring& err)
         { L"GOW3_PATCH_MB", settings.patch_mb ? L"1" : L"0" },
     };
     if (loc.pc_layout) overrides.push_back({ L"PS3_SAVES_ROOT", loc.saves_dir });
+    AddVisualCompatOverrides(settings, overrides);
     if (settings.shader_cache != 0) {
         sopt::EnsureCacheDir(shader_cache_dir);
         overrides.push_back({ L"GOW3_SHADER_CACHE_DIR", shader_cache_dir });
@@ -361,6 +373,7 @@ bool AppState::StartShaderOptimize(std::wstring& err)
         { L"GOW3_PATCH_MB", settings.patch_mb ? L"1" : L"0" },
     };
     if (loc.pc_layout) overrides.push_back({ L"PS3_SAVES_ROOT", loc.saves_dir });
+    AddVisualCompatOverrides(settings, overrides);
     std::vector<wchar_t> env = BuildEnvironment(overrides);
 
     PROCESS_INFORMATION pi{};

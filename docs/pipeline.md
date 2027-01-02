@@ -32,9 +32,14 @@ game\data\EBOOT.ELF  (layout PC; ou game\PS3_GAME\USRDIR\EBOOT.ELF legado, ou -E
         extract_spu_images.py EBOOT.ELF -o work\spu\images
         build_spu_workloads.py --images work\spu\images --lifted work\spu\lifted \
                                --out work\spu\lifted\spu_workloads.c --constructor
+        gow3_spu_extra.py --elf EBOOT.ELF --spu work\spu --tools sdk\ps3recomp\tools
         │  work\spu\images\spu_XXXX_at_XXXXXXXX.elf   (ELF SPU embutidos no EBOOT)
         │  work\spu\lifted\<imagem>\spu_recomp.c
         │  work\spu\lifted\spu_workloads.c            (registro por construtor)
+        │  work\spu\lifted\gow3_raw_*                 (20 módulos de job do EBOOT, LS 0x4000, imagens 110..129)
+        │  work\spu\lifted\gow3_pm                    (PM WwsJob, imagem 90, FNV 0x7AE3FE49074DF128)
+        │  work\spu\lifted\gow3_tmpl_52B3E0           (template PIC canônico 0x10000, --reloc, imagem 130)
+        │  work\spu\lifted\{rawmods_register.c, jobmods_register.c, tmpl_register.c}
         ▼
 [5] work\lift-state.ini  (elf, elf_sha256, ppu_hash, patches, ppu_chunks,
                           spu_images, chunk_lines, elapsed_seconds, finished_utc)
@@ -65,10 +70,43 @@ EBOOT não for o 1.03 esperado, mostra `[boot] patches: EBOOT nao e a versao
 1.03 esperada - patches desativados` e opera sem patches.
 
 O lift de SPU é o caminho padrão (o launcher nunca passa `-NoSpu`): o runtime
-compila as imagens SPU lifted (`PORT_ENABLE_SPU=ON`). Sem elas (`-NoSpu`, só para
-diagnóstico) o runtime não interpreta SPU não liftado — `SPU_INTERP_UNLIFTED` é
-desligado no boot; o interpretador SPU do SDK permanece apenas no micro-passo de
-código gerado em runtime (SMC).
+compila as imagens SPU lifted (`PORT_ENABLE_SPU=ON`) e, na v0.2.9, também os
+lifts extras gerados por `scripts\gow3_spu_extra.py` (o `runtime\CMakeLists.txt`
+inclui `jobmods_register.c`, `rawmods_register.c` e `tmpl_register.c` quando
+existem em `work\spu\lifted`). Com o jogo real o interpretador SPU não é mais
+executado: `SPU_INTERP_UNLIFTED` fica desligado no boot e a execução de 360 s da
+v0.2.9 teve **0 linhas `[spu-interp]`** (antes os 20 módulos de job brutos, o PM
+WwsJob e o template posicional caíam no micro-passo/interpretador). O
+interpretador do SDK continua no código apenas como fallback de diagnóstico
+(`GOW3_ALLOW_SPU_INTERP=1`). Sem as imagens (`-NoSpu`, só para diagnóstico) o
+runtime não interpreta SPU não liftado.
+
+### `scripts\gow3_spu_extra.py` (v0.2.9)
+
+Lê o `EBOOT.ELF` do usuário e gera em `work\spu\` (a partir dos dados do
+próprio dump; nenhum byte de jogo vai para o repositório):
+
+| Saída | Conteúdo |
+|---|---|
+| `work\spu\raw\modules.json` + `*.bin` + `*.functions.json` | 20 módulos de job embutidos no EBOOT (`MODULES`: EA, tamanho, entrada LS = `0x4000 + offset`; imagens 110..129) |
+| `work\spu\lifted\gow3_raw_XX_XXXXXXXX\` | lift de cada módulo com `spu_lifter.py --base 0x4000 --functions ... --extra-funcs ...` (prefixo `gow3_raw_XX_XXXXXXXX_`) |
+| `work\spu\lifted\rawmods_register.c` | registra os 20 módulos com `spu_overlay_register_region` (EA/tamanho/imagem) e as tabelas liftadas por construtor |
+| `work\spu\pm\gow3_pm_wwsjob.bin` | PM WwsJob: 12.032 bytes em EA `0x004A0580` (base LS `0xA00`); a FNV-1a-64 do runtime (`spu_workload_fingerprint`, base `1469598103934665603`) precisa dar `0x7AE3FE49074DF128` (o script recusa outro EBOOT) |
+| `work\spu\lifted\gow3_pm\`, `jobmods_register.c` | lift do PM (`--base 0xA00`, entry `0xA00`) e registro por `spu_workload_register_img(0x7AE3FE49074DF128, ..., 90, "gow3_pm_wwsjob")` (imagem 90) |
+| `work\spu\tmpl\gow3_tmpl_52B3E0.bin` | template posicional: 0x600 bytes em EA `0x0052B3E0` |
+| `work\spu\lifted\gow3_tmpl_52B3E0\`, `tmpl_register.c` | lift canônico em `0x10000` com `--reloc` (8 entradas extras) e registro por `spu_overlay_register_region_reloc(0x0052B3E0, 0x600, 0x10000, 130)` (imagem 130) |
+| `work\spu\lifted\spu_0004_at_00493700\`, `spu_0005_at_004A6180\`, `spu_0007_at_004E0000\` | re-lift das imagens 5/6/8 do SDK acrescentando as entradas extras observadas nos logs (`EXTRA_ENTRIES`; ex.: entrada `0x16410` etc. na imagem 6) |
+
+As entradas extras (`EXTRA_ENTRIES`) são endereços LS que o runtime do GOW3
+alcançou por branch indireto sem entrada liftada (metadado de layout observado
+nos logs de lift, não é dado executável). O `--only` aceita subconjuntos para
+teste (`pm`, `tmpl`, `img5`, `img6`, `img8`, `raw`, ou nomes `gow3_raw_*`). O
+script completo leva ~74 s nesta máquina e foi validado contra os lifts
+instalados: os 25 diretórios (`gow3_pm`, `gow3_tmpl_52B3E0`, 3 imagens
+re-liftadas, 20 brutos) saíram byte a byte idênticos aos de `work\spu\lifted`
+(única diferença: comentários de cabeçalho em `jobmods_register.c` e
+`tmpl_register.c`); `rawmods_register.c` idêntico. `scripts\lift.ps1` chama o
+script no passo 4 (`lift-spu-extra.log`).
 
 ## O que cada script do projeto faz
 
@@ -88,9 +126,11 @@ código gerado em runtime (SMC).
    - `ppu_lifter.py` (`lift-ppu.log`) — antes, apaga os arquivos soltos de
      `work\recomp` para não misturar TUs de lifts antigos
    - `gen_hle_nids.py` (`lift-hle-nids.log`)
-   - `extract_spu_images.py` (`lift-spu-extract.log`) e
-     `build_spu_workloads.py` (`lift-spu.log`) — pulados com `-NoSpu` (o
-     `spu_images` do estado passa a contar as imagens já extraídas em `work\spu\images`)
+   - `extract_spu_images.py` (`lift-spu-extract.log`), `build_spu_workloads.py`
+     (`lift-spu.log`) e `gow3_spu_extra.py` (`lift-spu-extra.log`: PM WwsJob,
+     template, 20 módulos brutos e os arquivos `*_register.c`) — pulados com
+     `-NoSpu` (o `spu_images` do estado passa a contar as imagens já extraídas em
+     `work\spu\images`)
 4. Grava `work\lift-state.ini` (incluindo `ppu_hash` e `patches`).
 
 Parâmetros: `-Elf`, `-GameDir`, `-FunctionsJson` (lista curada de funções no

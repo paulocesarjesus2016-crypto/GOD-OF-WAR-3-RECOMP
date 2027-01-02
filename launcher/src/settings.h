@@ -20,6 +20,9 @@ struct Settings {
     int patch_dof = 0;           // Disable Depth of Field (GOW3_PATCH_DOF, EBOOT 1.03)
     int patch_mlaa = 0;          // Disable MLAA (GOW3_PATCH_MLAA, EBOOT 1.03)
     int patch_mb = 0;            // Disable Motion Blur (GOW3_PATCH_MB, EBOOT 1.03)
+    int vis_cull_off = 0;        // RSX CULL_OFF=1: draw both face sides (fix vanishing geometry)
+    int vis_cull_flip = 0;       // RSX CULL_FLIP=1: invert the front-face winding
+    int vis_force_rgba8 = 0;     // RSX RT_FORCE_RGBA8=1: render targets as RGBA8 (composite workaround)
     int width = 1280;            // runtime presentation surface (GOW3_WIDTH)
     int height = 720;            // (GOW3_HEIGHT)
     int64_t last_play_utc = 0;   // unix seconds of the last JOGAR launch (0 = never)

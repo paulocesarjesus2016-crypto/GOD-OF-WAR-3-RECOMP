@@ -75,6 +75,9 @@ Settings LoadSettings(const std::wstring& path, const std::wstring& root)
     s.patch_dof = (get(L"patch_dof") == L"1") ? 1 : 0;
     s.patch_mlaa = (get(L"patch_mlaa") == L"1") ? 1 : 0;
     s.patch_mb = (get(L"patch_mb") == L"1") ? 1 : 0;
+    s.vis_cull_off = (get(L"vis_cull_off") == L"1") ? 1 : 0;
+    s.vis_cull_flip = (get(L"vis_cull_flip") == L"1") ? 1 : 0;
+    s.vis_force_rgba8 = (get(L"vis_force_rgba8") == L"1") ? 1 : 0;
     int w = _wtoi(get(L"width").c_str());
     int h = _wtoi(get(L"height").c_str());
     if (w >= 320 && w <= 7680) s.width = w;
@@ -101,6 +104,9 @@ bool SaveSettings(const std::wstring& path, const Settings& s)
         { L"patch_dof", std::to_wstring(s.patch_dof ? 1 : 0) },
         { L"patch_mlaa", std::to_wstring(s.patch_mlaa ? 1 : 0) },
         { L"patch_mb", std::to_wstring(s.patch_mb ? 1 : 0) },
+        { L"vis_cull_off", std::to_wstring(s.vis_cull_off ? 1 : 0) },
+        { L"vis_cull_flip", std::to_wstring(s.vis_cull_flip ? 1 : 0) },
+        { L"vis_force_rgba8", std::to_wstring(s.vis_force_rgba8 ? 1 : 0) },
         { L"width", std::to_wstring(s.width) },
         { L"height", std::to_wstring(s.height) },
         { L"last_play_utc", std::to_wstring(s.last_play_utc) },

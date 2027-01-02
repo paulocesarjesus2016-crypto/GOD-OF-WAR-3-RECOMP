@@ -86,6 +86,9 @@ enum {
     ID_PATCH_DOF = 190,
     ID_PATCH_MLAA,
     ID_PATCH_MB,
+    ID_VIS_CULL_OFF,
+    ID_VIS_CULL_FLIP,
+    ID_VIS_FORCE_RGBA8,
     ID_LOG_BOX = 200,
 };
 
@@ -2510,7 +2513,7 @@ void PaintGraphics(Canvas& c)
     const float cw = c.LW() - kContentX - kMargin;
     const float bottom = c.LH() - 58.0f;
     float y = PaintPageHeader(c, L"GR\u00c1FICOS", L"Gr\u00e1ficos",
-        L"Resolu\u00e7\u00e3o, limite de FPS (60\u2013240), cache de shaders D3D12 e patches visuais.");
+        L"Resolu\u00e7\u00e3o, limite de FPS (60\u2013240), cache de shaders D3D12 e corre\u00e7\u00f5es visuais.");
     const float pad = 20.0f, ix = x0 + pad, iw = cw - 2.0f * pad;
 
     // ---------------------------------------------------------- resolution card
@@ -2690,9 +2693,10 @@ void PaintGraphics(Canvas& c)
     c.GlassH(x0, y4, cw, c4h, 12.0f, 210, 100);
     const float panelW = 210.0f;
     const float notesW = iw - panelW - 20.0f;
-    c.Tracked(L"APRIMORAMENTOS VISUAIS (PATCHES)", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y4 + 10.0f, 13.0f, 0);
-    const float pgap = 8.0f, pw = (notesW - 2.0f * pgap) / 3.0f, pbh = 30.0f;
-    const float py = y4 + 28.0f;
+    c.Tracked(L"CORRE\u00c7\u00d5ES VISUAIS (PATCHES E COMPATIBILIDADE)", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y4 + 8.0f, 13.0f, 0);
+    const float pgap = 8.0f, pw = (notesW - 2.0f * pgap) / 3.0f;
+    const float py = y4 + 24.0f, pbh = 27.0f;
+    const float cy = py + pbh + 4.0f, cbh = 25.0f;
     struct PatchBtn { int id; const wchar_t* label; bool on; };
     const PatchBtn pbs[3] = {
         { ID_PATCH_DOF,  L"Sem Depth of Field", a.settings.patch_dof != 0 },
@@ -2705,9 +2709,20 @@ void PaintGraphics(Canvas& c)
                  pb.on ? BtnStyle::OptionOn : BtnStyle::OptionOff, true,
                  pb.on ? IcoCheck : IcoNone, 10.0f);
     }
-    if (c4h >= 96.0f) {
-        c.Text(L"Patches verificados do EBOOT 1.03; valem na pr\u00f3xima vez que o jogo for iniciado.",
-               10.0f, 0, 0xA9B6C4, ix, py + pbh + 5.0f, notesW, 15.0f, 0, 0, false, true, true);
+    const PatchBtn cbs[3] = {
+        { ID_VIS_CULL_OFF,   L"Mostrar faces ocultas", a.settings.vis_cull_off != 0 },
+        { ID_VIS_CULL_FLIP,  L"Inverter culling",      a.settings.vis_cull_flip != 0 },
+        { ID_VIS_FORCE_RGBA8, L"For\u00e7ar RGBA8",    a.settings.vis_force_rgba8 != 0 },
+    };
+    for (int i = 0; i < 3; ++i) {
+        const PatchBtn& cb = cbs[i];
+        c.Button(cb.id, ix + (float)i * (pw + pgap), cy, pw, cbh, cb.label,
+                 cb.on ? BtnStyle::OptionOn : BtnStyle::OptionOff, true,
+                 cb.on ? IcoCheck : IcoNone, 9.5f);
+    }
+    if (c4h >= 98.0f) {
+        c.Text(L"Patches do EBOOT 1.03 e compatibilidade RSX: valem na pr\u00f3xima vez que o jogo for iniciado.",
+               9.5f, 0, 0xA9B6C4, ix, cy + cbh + 3.0f, notesW, 13.0f, 0, 0, false, true, true);
     }
 
     const float rx = ix + iw - panelW;
@@ -2716,17 +2731,22 @@ void PaintGraphics(Canvas& c)
     struct KV { const wchar_t* k; std::wstring v; uint32_t col; };
     int patchesOn = (a.settings.patch_dof != 0 ? 1 : 0) + (a.settings.patch_mlaa != 0 ? 1 : 0) +
                     (a.settings.patch_mb != 0 ? 1 : 0);
-    std::wstring patchTxt = patchesOn == 0 ? std::wstring(L"desligados")
-                          : patchesOn == 3 ? std::wstring(L"3 ativos")
-                                           : std::to_wstring(patchesOn) + L" ativo(s)";
+    int compatOn = (a.settings.vis_cull_off != 0 ? 1 : 0) + (a.settings.vis_cull_flip != 0 ? 1 : 0) +
+                   (a.settings.vis_force_rgba8 != 0 ? 1 : 0);
+    auto countTxt = [](int n) -> std::wstring {
+        if (n == 0) return L"desligados";
+        if (n == 3) return L"3 ativos";
+        return std::to_wstring(n) + L" ativo(s)";
+    };
     std::vector<KV> kvs = {
         { L"Runtime", a.status.runtime_exe ? L"compilado" : L"n\u00e3o compilado", a.status.runtime_exe ? kOk : 0xE3C27E },
         { L"Lift", a.status.lift_header ? L"presente" : L"ausente", a.status.lift_header ? kOk : 0xE3C27E },
         { L"Jogo", a.loc.ok ? L"localizado" : (a.loc.needs_decrypt ? L"protegido" : L"n\u00e3o localizado"), a.loc.ok ? kOk : 0xE3C27E },
-        { L"Patches", patchTxt, patchesOn > 0 ? kOk : 0x8491A0 },
+        { L"Patches", countTxt(patchesOn), patchesOn > 0 ? kOk : 0x8491A0 },
+        { L"Compat.", countTxt(compatOn), compatOn > 0 ? kOk : 0x8491A0 },
     };
-    float ky = y4 + 13.0f;
-    const float step = std::min(16.0f, (ph - 10.0f) / 4.0f);
+    float ky = y4 + 11.0f;
+    const float step = std::min(14.5f, (ph - 10.0f) / 5.0f);
     for (const KV& kv : kvs) {
         if (ky + 13.0f > y4 + 7.0f + ph - 2.0f) break;
         c.Text(kv.k, 10.0f, 1, 0xB9C3CE, rx + 10.0f, ky, 48.0f, 14.0f, 0, 1, false, false);
@@ -3042,15 +3062,30 @@ void OnAction(HWND hwnd, int id)
             break;
         case ID_PATCH_DOF:
         case ID_PATCH_MLAA:
-        case ID_PATCH_MB: {
+        case ID_PATCH_MB:
+        case ID_VIS_CULL_OFF:
+        case ID_VIS_CULL_FLIP:
+        case ID_VIS_FORCE_RGBA8: {
             int* v = id == ID_PATCH_DOF ? &a.settings.patch_dof
-                  : id == ID_PATCH_MLAA ? &a.settings.patch_mlaa : &a.settings.patch_mb;
+                  : id == ID_PATCH_MLAA ? &a.settings.patch_mlaa
+                  : id == ID_PATCH_MB ? &a.settings.patch_mb
+                  : id == ID_VIS_CULL_OFF ? &a.settings.vis_cull_off
+                  : id == ID_VIS_CULL_FLIP ? &a.settings.vis_cull_flip : &a.settings.vis_force_rgba8;
             *v = *v ? 0 : 1;
             a.SaveSettingsFile();
             const wchar_t* name = id == ID_PATCH_DOF ? L"Sem Depth of Field"
-                                : id == ID_PATCH_MLAA ? L"Sem MLAA" : L"Sem Motion Blur";
-            a.ShowToast(util::Format(L"%s: %s (vale na pr\u00f3xima vez que o jogo for iniciado).",
-                                     name, *v ? L"LIGADO" : L"DESLIGADO"), 3600);
+                                : id == ID_PATCH_MLAA ? L"Sem MLAA"
+                                : id == ID_PATCH_MB ? L"Sem Motion Blur"
+                                : id == ID_VIS_CULL_OFF ? L"Mostrar faces ocultas"
+                                : id == ID_VIS_CULL_FLIP ? L"Inverter culling" : L"For\u00e7ar RGBA8";
+            const wchar_t* effect = id == ID_PATCH_DOF ? L"patch do EBOOT 1.03"
+                                 : id == ID_PATCH_MLAA ? L"patch do EBOOT 1.03"
+                                 : id == ID_PATCH_MB ? L"patch do EBOOT 1.03"
+                                 : id == ID_VIS_CULL_OFF ? L"desenha as duas faces dos tri\u00e2ngulos (CULL_OFF)"
+                                 : id == ID_VIS_CULL_FLIP ? L"inverte o lado da frente (CULL_FLIP)"
+                                 : L"render targets em RGBA8 (RT_FORCE_RGBA8)";
+            a.ShowToast(util::Format(L"%s: %s \u2014 %s. Vale na pr\u00f3xima vez que o jogo for iniciado.",
+                                     name, *v ? L"LIGADO" : L"DESLIGADO", effect), 4200);
             break;
         }
         case ID_UPDATE_CHECK:

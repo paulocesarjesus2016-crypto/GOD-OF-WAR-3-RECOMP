@@ -321,6 +321,18 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         Settings l3 = (SaveSettings(ini, s) ? LoadSettings(ini, L"C:\\fallback") : Settings{});
         R.Check(l3.patch_dof == 1 && l3.patch_mlaa == 1 && l3.patch_mb == 1,
                 L"Settings round-trip patch_dof/mlaa/mb=1");
+        R.Check(def.vis_cull_off == 0 && def.vis_cull_flip == 0 && def.vis_force_rgba8 == 0,
+                L"Settings default: compatibilidade visual (culling/RGBA8) desligada");
+        s.patch_dof = 0;
+        s.patch_mlaa = 0;
+        s.patch_mb = 0;
+        s.vis_cull_off = 1;
+        s.vis_cull_flip = 1;
+        s.vis_force_rgba8 = 1;
+        Settings l3v = (SaveSettings(ini, s) ? LoadSettings(ini, L"C:\\fallback") : Settings{});
+        R.Check(l3v.vis_cull_off == 1 && l3v.vis_cull_flip == 1 && l3v.vis_force_rgba8 == 1 &&
+                l3v.patch_dof == 0 && l3v.patch_mlaa == 0 && l3v.patch_mb == 0,
+                L"Settings round-trip vis_cull_off/vis_cull_flip/vis_force_rgba8=1");
 
         std::wstring badIni = util::Join(temp, L"cfg\\bad.ini");
         WriteAscii(badIni, "fps=500\r\nshader_opt_seconds=2\r\nshader_cache=0\r\n");
@@ -565,13 +577,13 @@ int RunLauncherSelfTest(const std::wstring& report_path)
 
         std::wstring st = util::Join(temp, L"upd\\update-state.ini");
         WriteAscii(st,
-            "status=ok\r\ntag=v0.2.9\r\nlatest=0.2.9\r\nname=gow3-recomp v0.2.9\r\n"
-            "url=https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v0.2.9\r\n"
+            "status=ok\r\ntag=v9.9.9\r\nlatest=9.9.9\r\nname=gow3-recomp v9.9.9\r\n"
+            "url=https://github.com/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/tag/v9.9.9\r\n"
             "asset_exe=https://example.invalid/Gow3Launcher.exe\r\n"
             "asset_sums=https://example.invalid/SHA256SUMS.txt\r\n"
             "checked_utc=2027-01-01T12:00:00Z\r\n");
         upd::Info info = upd::LoadInfo(st);
-        R.Check(info.ok && info.HasUpdate() && info.latest == L"0.2.9" && info.tag == L"v0.2.9",
+        R.Check(info.ok && info.HasUpdate() && info.latest == L"9.9.9" && info.tag == L"v9.9.9",
                 L"upd: estado ok com versao mais nova marca atualizacao");
         R.Check(!info.asset_exe.empty() && !info.asset_sums.empty() && info.checked_utc == L"2027-01-01T12:00:00Z",
                 L"upd: assets e checked_utc lidos");
