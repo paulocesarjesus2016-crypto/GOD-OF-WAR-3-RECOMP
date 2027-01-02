@@ -46,6 +46,9 @@ struct AppState {
     bool optimizing = false;         // runtime_proc is a warm-up run (GOW3_WARMUP_SECONDS)
     int optimize_seconds = 0;
     DWORD optimize_last_scan_tick = 0;
+    bool play_after_optimize = false; // JOGAR disparou a compilação única; abrir o jogo ao terminar
+    bool precompile_failed = false;   // a compilação única falhou nesta sessão: JOGAR segue direto
+    bool just_launched_game = false;  // a UI minimiza o launcher e para a música após o auto-início
 
     // self-update (GitHub releases via the embedded update.ps1)
     std::wstring update_state_path; // <root>\work\update-state.ini
@@ -85,6 +88,8 @@ struct AppState {
     // shader/pipeline optimization
     bool CanShaderOptimize(std::wstring* why = nullptr) const;
     bool ShaderOptimizeReady() const;
+    bool NeedsShaderPrecompile() const;
+    bool StartPlay(std::wstring& err);         // JOGAR: compila uma vez (se ligado/pendente) e inicia
     bool StartShaderOptimize(std::wstring& err);
     int  ClearShaderCache(std::wstring& err);   // -1 on error, else removed files
     void FinishShaderOptimize(DWORD exit_code);

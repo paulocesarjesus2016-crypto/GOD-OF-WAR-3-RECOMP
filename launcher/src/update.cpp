@@ -39,7 +39,7 @@ namespace upd {
 
 const wchar_t* CurrentVersion()
 {
-    return L"0.2.7";
+    return L"0.2.8";
 }
 
 std::wstring NormalizeVersion(std::wstring v)

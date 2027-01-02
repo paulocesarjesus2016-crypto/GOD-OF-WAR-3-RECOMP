@@ -299,6 +299,37 @@ bool AppState::ShaderOptimizeReady() const
     return shader_state.ReadyFor(loc.sha256);
 }
 
+// "Compilar shaders antes de jogar (uma vez)": com o cache ligado e o
+// aquecimento ainda não concluído para este ELF, o primeiro JOGAR roda a
+// compilação única (GOW3_WARMUP_SECONDS) e só então abre o jogo. Depois o
+// estado fica PRONTA e as próximas execuções vão direto para o jogo.
+bool AppState::NeedsShaderPrecompile() const
+{
+    return settings.precompile != 0 && settings.shader_cache != 0 &&
+           !precompile_failed && !ShaderOptimizeReady();
+}
+
+bool AppState::StartPlay(std::wstring& err)
+{
+    err.clear();
+    std::wstring why;
+    if (!CanPlay(&why)) { err = why; return false; }
+    if (NeedsShaderPrecompile()) {
+        std::wstring opt_err;
+        if (StartShaderOptimize(opt_err)) {
+            play_after_optimize = true;
+            just_launched_game = false;
+            ShowToast(L"Compilação única de shaders antes de jogar: aguarde o aquecimento "
+                      L"terminar — o jogo inicia em seguida.", 8000);
+            return true;
+        }
+        // Sem cache persistente ou sem como criar work\shadercache: inicia direto.
+    }
+    play_after_optimize = false;
+    just_launched_game = false;
+    return LaunchRuntime(err);
+}
+
 bool AppState::StartShaderOptimize(std::wstring& err)
 {
     err.clear();
@@ -377,11 +408,15 @@ int AppState::ClearShaderCache(std::wstring& err)
     }
     shader_state = sopt::State{};
     shader_cache = sopt::ScanCache(shader_cache_dir);
+    precompile_failed = false;
+    play_after_optimize = false;
     return removed;
 }
 
 void AppState::FinishShaderOptimize(DWORD exit_code)
 {
+    const bool auto_play = play_after_optimize;
+    play_after_optimize = false;
     optimizing = false;
     int elapsed = (int)ElapsedSeconds(runtime_start_tick);
     int marker_seconds = 0, frames = 0;
@@ -412,6 +447,18 @@ void AppState::FinishShaderOptimize(DWORD exit_code)
     shader_cache = cs;
 
     if (st.ok) {
+        precompile_failed = false;
+        if (auto_play) {
+            std::wstring launch_err;
+            if (LaunchRuntime(launch_err)) {
+                just_launched_game = true;
+                ShowToast(util::Format(L"Shaders compilados uma vez (%d no cache). Iniciando God of War III…",
+                                       cs.files), 7000);
+            } else {
+                ShowToast(L"Shaders compilados, mas o jogo não iniciou: " + launch_err, 10000);
+            }
+            return;
+        }
         if (cs.files > 0) {
             ShowToast(util::Format(L"Otimização concluída: %d shaders no cache (%s).",
                                    cs.files, sopt::FormatBytes(cs.bytes).c_str()), 8000);
@@ -419,7 +466,14 @@ void AppState::FinishShaderOptimize(DWORD exit_code)
             ShowToast(L"Otimização concluída, mas nenhum shader foi compilado (o jogo chegou a renderizar?).", 9000);
         }
     } else {
-        ShowToast(L"Otimização não concluída: " + st.error + L". Veja work\\logs\\shader-optimize.log.", 10000);
+        if (auto_play) {
+            precompile_failed = true;
+            ShowToast(L"Compilação única não concluída: " + st.error +
+                      L". Pressione JOGAR para iniciar sem ela (os shaders restantes são compilados durante o jogo).",
+                      12000);
+        } else {
+            ShowToast(L"Otimização não concluída: " + st.error + L". Veja work\\logs\\shader-optimize.log.", 10000);
+        }
     }
 }
 

@@ -67,6 +67,7 @@ Settings LoadSettings(const std::wstring& path, const std::wstring& root)
     s.music = (get(L"music") == L"0") ? 0 : 1;
     s.update_check = (get(L"update_check") == L"0") ? 0 : 1;
     s.shader_cache = (get(L"shader_cache") == L"0") ? 0 : 1;
+    s.precompile = (get(L"precompile") == L"0") ? 0 : 1;
     int so = _wtoi(get(L"shader_opt_seconds").c_str());
     if (so >= 15 && so <= 600) s.shader_opt_seconds = so;
     int fp = _wtoi(get(L"fps").c_str());
@@ -94,6 +95,7 @@ bool SaveSettings(const std::wstring& path, const Settings& s)
         { L"music", std::to_wstring(s.music ? 1 : 0) },
         { L"update_check", std::to_wstring(s.update_check ? 1 : 0) },
         { L"shader_cache", std::to_wstring(s.shader_cache ? 1 : 0) },
+        { L"precompile", std::to_wstring(s.precompile ? 1 : 0) },
         { L"shader_opt_seconds", std::to_wstring(s.shader_opt_seconds) },
         { L"fps", std::to_wstring(s.fps) },
         { L"patch_dof", std::to_wstring(s.patch_dof ? 1 : 0) },

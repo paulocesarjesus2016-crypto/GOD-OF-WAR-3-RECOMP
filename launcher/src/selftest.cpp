@@ -298,6 +298,7 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         Settings def = LoadSettings(util::Join(temp, L"nao_existe.ini"), L"C:\\proj");
         R.Check(def.game_dir == L"C:\\proj\\game" && def.width == 1280 && def.height == 720, L"Settings default: <root>\\game, 1280x720");
         R.Check(def.update_check == 1, L"Settings default: update_check=1 (verifica ao iniciar)");
+        R.Check(def.precompile == 1, L"Settings default: precompile=1 (compila shaders uma vez antes de jogar)");
 
         s.update_check = 0;
         R.Check(SaveSettings(ini, s) && LoadSettings(ini, L"C:\\fallback").update_check == 0,
@@ -305,11 +306,13 @@ int RunLauncherSelfTest(const std::wstring& report_path)
 
         s.update_check = 1;
         s.shader_cache = 0;
+        s.precompile = 0;
         s.shader_opt_seconds = 120;
         s.fps = 144;
         Settings l2 = (SaveSettings(ini, s) ? LoadSettings(ini, L"C:\\fallback") : Settings{});
-        R.Check(l2.shader_cache == 0 && l2.shader_opt_seconds == 120 && l2.fps == 144,
-                L"Settings round-trip shader_cache=0, shader_opt_seconds=120, fps=144");
+        R.Check(l2.shader_cache == 0 && l2.precompile == 0 && l2.shader_opt_seconds == 120 && l2.fps == 144,
+                L"Settings round-trip shader_cache=0, precompile=0, shader_opt_seconds=120, fps=144");
+        s.precompile = 1;
         R.Check(def.patch_dof == 0 && def.patch_mlaa == 0 && def.patch_mb == 0,
                 L"Settings default: patches visuais desligados");
         s.patch_dof = 1;
@@ -322,7 +325,7 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         std::wstring badIni = util::Join(temp, L"cfg\\bad.ini");
         WriteAscii(badIni, "fps=500\r\nshader_opt_seconds=2\r\nshader_cache=0\r\n");
         Settings bad = LoadSettings(badIni, L"C:\\proj");
-        R.Check(bad.fps == 60 && bad.shader_opt_seconds == 60 && bad.shader_cache == 0,
+        R.Check(bad.fps == 60 && bad.shader_opt_seconds == 60 && bad.shader_cache == 0 && bad.precompile == 1,
                 L"Settings: fps e shader_opt_seconds fora da faixa usam o padrao");
     }
 
@@ -478,6 +481,28 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         std::wstring optErr;
         int clr = app.ClearShaderCache(optErr);
         R.Check(clr == 0 && optErr.empty(), L"AppState: ClearShaderCache em cache vazio = 0", optErr);
+        {
+            R.Check(app.settings.precompile == 1 && app.NeedsShaderPrecompile(),
+                    L"AppState: precompile=1 padrao e pendente sem estado");
+            sopt::State st;
+            st.present = true; st.ok = true; st.status = L"ok"; st.elf_sha256 = stdSha;
+            sopt::SaveState(app.shader_state_path, st);
+            app.Refresh();
+            R.Check(app.ShaderOptimizeReady() && !app.NeedsShaderPrecompile(),
+                    L"AppState: precompile nao repete com estado ok do ELF atual");
+            app.settings.precompile = 0;
+            R.Check(!app.NeedsShaderPrecompile(), L"AppState: precompile desligado nao compila antes de jogar");
+            app.settings.precompile = 1;
+            app.settings.shader_cache = 0;
+            R.Check(!app.NeedsShaderPrecompile(), L"AppState: precompile exige cache persistente ligado");
+            app.settings.shader_cache = 1;
+            sopt::State bad; bad.present = true; bad.ok = false; bad.status = L"error"; bad.elf_sha256 = stdSha;
+            sopt::SaveState(app.shader_state_path, bad);
+            app.Refresh();
+            R.Check(!app.ShaderOptimizeReady() && app.NeedsShaderPrecompile(),
+                    L"AppState: estado com erro volta a pedir compilacao antes de jogar");
+            app.ClearShaderCache(optErr);
+        }
 
         app.settings.elf_override = util::Join(ps4Root, L"PS3_GAME\\USRDIR\\EBOOT.ELF");
         app.Refresh();

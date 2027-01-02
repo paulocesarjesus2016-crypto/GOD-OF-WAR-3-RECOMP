@@ -81,6 +81,7 @@ enum {
     ID_SHADER_TOGGLE_CACHE,
     ID_SHADER_OPEN_DIR,
     ID_SHADER_TIME,
+    ID_SHADER_TOGGLE_PRECOMPILE,
     ID_FPS_BASE = 180,          // 180..187 (kFpsPresets)
     ID_PATCH_DOF = 190,
     ID_PATCH_MLAA,
@@ -2641,8 +2642,11 @@ void PaintGraphics(Canvas& c)
         if (!a.Preconditions(&why)) {
             line2 = L"Para otimizar: " + why;
             line2Col = 0xE3C27E;
+        } else if (a.settings.precompile != 0) {
+            line2 = util::Format(L"Compila\u00e7\u00e3o \u00fanica antes de jogar: o primeiro JOGAR aquece os shaders por %d s (com progresso aqui) e depois abre o jogo; as pr\u00f3ximas execu\u00e7\u00f5es reutilizam o cache.",
+                                 a.settings.shader_opt_seconds);
         } else {
-            line2 = L"Rode uma vez antes de jogar: o runtime abre, compila e grava os shaders (V/P) em work\\shadercache e fecha sozinho. Depois o JOGAR reutiliza os bin\u00e1rios (menos engasgos de compila\u00e7\u00e3o de shader).";
+            line2 = L"Rode uma vez antes de jogar (ou ligue \"Compilar antes de jogar\"): o runtime abre, compila e grava os shaders (V/P) em work\\shadercache e fecha sozinho. Depois o JOGAR reutiliza os bin\u00e1rios (menos engasgos de compila\u00e7\u00e3o de shader).";
         }
     }
     c.Text(line2, 10.5f, 0, line2Col, ix, y3 + 86.0f, leftW, 48.0f, 0, 0, true, true);
@@ -2674,6 +2678,10 @@ void PaintGraphics(Canvas& c)
     c.Button(ID_SHADER_CLEAR, bx, y3 + 78.0f, 100.0f, 32.0f, L"Limpar cache", BtnStyle::Ghost,
              !a.RuntimeActive() && !a.WorkerActive() && hasCache, IcoNone, 10.0f);
     c.Button(ID_SHADER_OPEN_DIR, bx + 106.0f, y3 + 78.0f, 102.0f, 32.0f, L"Abrir pasta", BtnStyle::Ghost, true, IcoFolder, 10.0f);
+    const bool preOn = a.settings.precompile != 0;
+    c.Text(L"Compilar antes de jogar (uma vez)", 9.5f, 0, 0xA9B6C4, bx, y3 + 114.0f, rightW, 14.0f, 0, 0, false, true);
+    c.Button(ID_SHADER_TOGGLE_PRECOMPILE, bx, y3 + 130.0f, rightW, 28.0f, preOn ? L"LIGADO" : L"DESLIGADO",
+             preOn ? BtnStyle::OptionOn : BtnStyle::OptionOff, cacheOn && !running, preOn ? IcoCheck : IcoNone, 10.0f);
 
     // ---------------------------------------------------------- visual patches card
     float y4 = y3 + c3h + 10.0f;
@@ -2884,7 +2892,13 @@ void OnAction(HWND hwnd, int id)
     switch (id) {
         case ID_PLAY: {
             std::wstring err;
-            if (!a.LaunchRuntime(err)) { a.ShowToast(err, 6500); break; }
+            if (!a.StartPlay(err)) { a.ShowToast(err, 6500); break; }
+            if (a.optimizing && a.RuntimeActive()) {
+                // compilação única antes de jogar: permanece no launcher mostrando o progresso
+                ui.section = 0;
+                ui.game_minimized = false;
+                break;
+            }
             ui.section = 0;
             ui.game_minimized = true;
             ui.game_focused = false;
@@ -3066,6 +3080,8 @@ void OnAction(HWND hwnd, int id)
                 break;
             }
             std::wstring err;
+            a.play_after_optimize = false;
+            a.precompile_failed = false;
             if (!a.StartShaderOptimize(err)) { a.ShowToast(err, 7000); break; }
             a.ShowToast(L"Otimiza\u00e7\u00e3o iniciada: o runtime compila os shaders e fecha sozinho ao final.", 6000);
             break;
@@ -3085,6 +3101,16 @@ void OnAction(HWND hwnd, int id)
                             ? L"Cache persistente de shaders ligado (work\\shadercache)."
                             : L"Cache persistente de shaders desligado.",
                         3600);
+            break;
+        case ID_SHADER_TOGGLE_PRECOMPILE:
+            if (a.optimizing && a.RuntimeActive()) break;
+            a.settings.precompile = a.settings.precompile ? 0 : 1;
+            a.precompile_failed = false;
+            a.SaveSettingsFile();
+            a.ShowToast(a.settings.precompile
+                            ? L"Compilar antes de jogar (uma vez) ligado: o pr\u00f3ximo JOGAR compila os shaders e depois abre o jogo."
+                            : L"Compilar antes de jogar desligado: o JOGAR abre direto; os shaders s\u00e3o compilados sob demanda e guardados no cache.",
+                        4600);
             break;
         case ID_SHADER_OPEN_DIR:
             util::EnsureDir(a.shader_cache_dir);
@@ -3368,6 +3394,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 music::Tick();
                 bool wasBusy = a.WorkerActive() || a.RuntimeActive() || a.UpdateBusy();
                 a.Poll();
+                if (a.just_launched_game) {
+                    // a compilação única terminou e abriu o jogo: sai da frente como no JOGAR
+                    a.just_launched_game = false;
+                    ui.section = 0;
+                    ui.game_minimized = true;
+                    ui.game_focused = false;
+                    ShowWindow(hwnd, SW_MINIMIZE);
+                    if (music::Active()) music::Stop();
+                    a.ShowToast(L"God of War III iniciado \u2014 feche o jogo para voltar ao launcher.", 5000);
+                }
                 if (a.update_relaunch) {
                     // update.ps1 -Apply is waiting for this process to exit before swapping the EXE
                     a.update_relaunch = false;

@@ -14,6 +14,7 @@ struct Settings {
     int music = 1;               // background music (embedded RCDATA 101, or local override)
     int update_check = 1;        // check GitHub for a newer release on startup
     int shader_cache = 1;        // persistent D3D12 shader cache (work\shadercache)
+    int precompile = 1;          // compile shaders once before the first JOGAR (auto warm-up, like the Ascension launcher)
     int shader_opt_seconds = 60; // one-time shader/pipeline warm-up duration (GOW3_WARMUP_SECONDS)
     int fps = 60;                // frame clock target 60..240 (GOW3_FPS)
     int patch_dof = 0;           // Disable Depth of Field (GOW3_PATCH_DOF, EBOOT 1.03)
