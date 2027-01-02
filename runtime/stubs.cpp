@@ -75,6 +75,9 @@ extern uint32_t g_ydkj_real_taskset_ea;
 /* runtime/syscalls/sys_ppu_thread.c: guest thread snapshot for diagnostics. */
 int ppu_prof_snapshot(int idx, unsigned* tid, unsigned* cia, const char** name);
 unsigned long long ppu_thread_cpu_us(unsigned tid);
+
+/* runtime/spu/spu_channels.c: bounded streamed-code overlay registry. */
+void spu_overlay_register_region(uint32_t content_ea, uint32_t span, int image_id);
 }
 
 /* CellSync error codes used by the LFQueue calls (error_codes.h has no sync block). */
@@ -742,6 +745,43 @@ extern "C" void ps3_load_prx_modules(void)
     fprintf(stderr, "[gow3-lfq] HLE overrides registered: "
             "_cellSpursLFQueueInitialize(0x011EE38B), _cellSpursLFQueuePushBody(0x8A85674D), "
             "cellSpursReadyCountStore(0xF843818D)\n");
+    /* SPU job-module overlays.
+     *
+     * The WwsJob policy module (image 90) streams each job module from the
+     * EBOOT into local store at 0x4000 with plain MFC GETs (0x4000-byte
+     * chunks) and branches into it. Those modules are the four EBOOT SPU
+     * images lifted as ids 5..8; without a registered overlay the PM context
+     * only knows image 90, every branch into 0x4000+ misses, and the job runs
+     * in the SPU interpreter. Register each EBOOT source span as resident
+     * code so spu_overlay_note_get marks the PM context and indirect dispatch
+     * resolves the branches to the lifted functions. content_ea is the first
+     * GET source (EBOOT vaddr = file offset + 0x10000; PT_LOAD at ELF +0x80);
+     * span is the PT_LOAD p_filesz, the code range covered by the lifted
+     * function table (load_lsa 0x4000 is the modules' link address). Data
+     * GETs above the span do not disturb residency.
+     *   image 5 spu_0004_at_00493700: EA 0x004A3780, span 0x12160
+     *   image 6 spu_0005_at_004A6180: EA 0x004B6200, span 0x22580
+     *   image 7 spu_0006_at_004C9080: EA 0x004D9100, span 0x16950
+     *   image 8 spu_0007_at_004E0000: EA 0x004F0080, span 0x076A0
+     * GOW3_SPU_OVERLAYS=0 keeps the old interpreter fallback for A/B. */
+    {
+        const char* ovl = getenv("GOW3_SPU_OVERLAYS");
+        if (!ovl || strcmp(ovl, "0") != 0) {
+            static const struct { uint32_t ea, span; int image; } job_ovl[4] = {
+                { 0x004A3780u, 0x12160u, 5 },
+                { 0x004B6200u, 0x22580u, 6 },
+                { 0x004D9100u, 0x16950u, 7 },
+                { 0x004F0080u, 0x076A0u, 8 },
+            };
+            for (int i = 0; i < 4; i++)
+                spu_overlay_register_region(job_ovl[i].ea, job_ovl[i].span, job_ovl[i].image);
+            fprintf(stderr, "[gow3-ovl] SPU job-module overlays registered: "
+                    "img5@0x004A3780+0x12160 img6@0x004B6200+0x22580 "
+                    "img7@0x004D9100+0x16950 img8@0x004F0080+0x076A0\n");
+        } else {
+            fprintf(stderr, "[gow3-ovl] SPU job-module overlays disabled (GOW3_SPU_OVERLAYS=0)\n");
+        }
+    }
     /* Make the SDK sampler (PS3_SAMPLE=<ms>) reachable from this port. */
     ps3_sampler_start();
 #ifdef _WIN32

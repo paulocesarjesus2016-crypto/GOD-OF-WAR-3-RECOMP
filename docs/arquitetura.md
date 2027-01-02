@@ -132,9 +132,13 @@ Derivado de `sdk/ps3recomp/templates/project`. O `CMakeLists.txt`:
   `ps3_host_quit("warm-up complete")`; o launcher usa isso para rodar uma vez antes
   de jogar e gravar o cache;
 - **SPU**: o runtime desliga `SPU_INTERP_UNLIFTED` no boot (salvo
-  `GOW3_ALLOW_SPU_INTERP=1`), garantindo que código SPU não liftado não seja
-  interpretado por fallback; o interpretador SPU do SDK segue apenas no micro-passo
-  de código gerado em runtime (SMC). HLE e RSX/D3D12 continuam sendo camadas do SDK
+  `GOW3_ALLOW_SPU_INTERP=1`); além disso, `runtime/stubs.cpp` (`ps3_load_prx_modules`)
+  registra os 4 job modules do PM WwsJob (imagens 5..8) como overlays de código
+  residente (`spu_overlay_register_region`: EA de origem do 1º GET + span do
+  `PT_LOAD`, LS base `0x4000`; `GOW3_SPU_OVERLAYS=0` desliga). Assim os saltos do
+  PM para o código do job em LS `0x4000+` caem nas funções liftadas, e não no
+  interpretador; o interpretador SPU do SDK segue apenas no micro-passo de código
+  gerado em runtime (SMC) e em trechos sem lift. HLE e RSX/D3D12 continuam sendo camadas do SDK
   (`sdk/ps3recomp`, baixado pristino e patchado por `scripts\apply-sdk-patches.ps1`
   com `scripts\patches\gow3recomp-v0.20.0.patch`, 7 arquivos: escala da saída no
   D3D12 + getter de resolução, janela do jogo forçada visível
