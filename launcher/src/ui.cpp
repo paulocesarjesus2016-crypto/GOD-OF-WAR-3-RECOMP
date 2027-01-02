@@ -82,6 +82,9 @@ enum {
     ID_SHADER_OPEN_DIR,
     ID_SHADER_TIME,
     ID_FPS_BASE = 180,          // 180..187 (kFpsPresets)
+    ID_PATCH_DOF = 190,
+    ID_PATCH_MLAA,
+    ID_PATCH_MB,
     ID_LOG_BOX = 200,
 };
 
@@ -1732,15 +1735,9 @@ Readiness GetReadiness(const AppState& a)
     else if (a.WorkerActive())    { r.pill = L"PREPARANDO\u2026";           r.head = L"Preparando\u2026";                  r.col = kWarn; }
     else if (a.CanPlay(nullptr))  { r.pill = L"PRONTO PARA JOGAR";        r.head = L"Pronto para jogar";                r.col = kOk; }
     else if (a.loc.ok)            { r.pill = L"FALTA PREPARAR";           r.head = L"Jogo localizado \u2014 falta preparar"; r.col = kGold; }
-    else if (a.loc.needs_decrypt) { r.pill = L"EBOOT CRIPTOGRAFADO";      r.head = L"EBOOT.BIN criptografado";          r.col = kWarn; }
+    else if (a.loc.needs_decrypt) { r.pill = L"PREPARA\u00c7\u00c3O NECESS\u00c1RIA"; r.head = L"Execut\u00e1vel requer prepara\u00e7\u00e3o"; r.col = kWarn; }
     else                          { r.pill = L"N\u00c3O LOCALIZADO";      r.head = L"Jogo n\u00e3o localizado";         r.col = kErr; }
     return r;
-}
-
-std::wstring ShortRegion(const std::wstring& region)
-{
-    size_t p = region.find(L" (");
-    return p == std::wstring::npos ? region : region.substr(0, p);
 }
 
 float StatusPill(Canvas& c, float x, float y, const std::wstring& text, uint32_t col, float h = 26.0f)
@@ -1945,15 +1942,8 @@ void PaintSidebar(Canvas& c)
         c.Chip(chx, chy, label, fa, fc, ba, bc, tc, 22.0f, 10.5f);
         chx += cw + 6.0f;
     };
-    std::wstring tid = a.loc.title_id.empty() ? L"TITLE_ID \u2014" : a.loc.title_id;
-    bool known = a.loc.known_title && !a.loc.title_id.empty();
-    bool sfoValid = a.loc.sfo.valid && !a.loc.title_id.empty();
-    if (known)          placeChip(tid, 228, 0x4A2915, 230, 0xFF9A52, 0xFFE2C8);
-    else if (sfoValid)  placeChip(tid, 210, 0x33280F, 200, 0xC79A3E, 0xF0D48A);
-    else                placeChip(tid, 200, 0x1B2129, 170, 0x46525F, 0xB9C3CE);
-    std::wstring rg = ShortRegion(a.loc.region);
-    if (known && !rg.empty()) placeChip(rg, 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE);
-    placeChip(L"PS3", 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE);
+    placeChip(L"PC", 228, 0x4A2915, 230, 0xFF9A52, 0xFFE2C8);
+    if (a.loc.pc_layout) placeChip(L"data\\ + saves\\", 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE);
     if (a.loc.sfo.valid && !a.loc.sfo.app_ver.empty()) placeChip(L"v" + a.loc.sfo.app_ver, 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE);
 
     // stats block is anchored to the bottom of the panel
@@ -1973,7 +1963,7 @@ void PaintSidebar(Canvas& c)
         uint32_t exeCol = 0xC9D3DE;
         if (a.loc.ok) exe = util::FileName(a.loc.elf_path);
         else if (!a.loc.bin_path.empty()) {
-            exe = util::FileName(a.loc.bin_path) + (a.loc.needs_decrypt ? L"  \u00b7 SELF criptografado" : L"");
+            exe = util::FileName(a.loc.bin_path) + (a.loc.needs_decrypt ? L"  \u00b7 protegido" : L"");
             exeCol = a.loc.needs_decrypt ? kWarn : 0xC9D3DE;
         } else exe = L"\u2014";
         infoRow(infoY + 36.0f, L"EXECUT\u00c1VEL", exe, exeCol);
@@ -2085,7 +2075,7 @@ void PaintHome(Canvas& c)
         meta = a.loc.vfs_root + L"   \u00b7   " + util::FileName(a.loc.elf_path);
         if (!a.loc.sha256.empty()) meta += L"   \u00b7   SHA-256 " + a.loc.sha256.substr(0, 12) + L"\u2026";
     } else if (a.loc.needs_decrypt) {
-        meta = a.loc.bin_path + L"   \u00b7   SELF criptografado";
+        meta = a.loc.bin_path + L"   \u00b7   protegido";
     } else {
         meta = a.settings.game_dir.empty() ? L"Nenhuma pasta selecionada." : a.settings.game_dir;
     }
@@ -2097,20 +2087,13 @@ void PaintHome(Canvas& c)
     c.Button(ID_OPEN_GAMEDIR, rx + 148.0f, y + 18.0f, 88.0f, 32.0f, L"Abrir", BtnStyle::Secondary, util::DirExists(folderForOpen), IcoArrow, 11.0f);
 
     float cx = rx, cy = y + 62.0f;
-    bool known = a.loc.known_title && !a.loc.title_id.empty();
-    bool sfoValid = a.loc.sfo.valid && !a.loc.title_id.empty();
-    std::wstring tid = a.loc.title_id.empty() ? L"TITLE_ID \u2014" : a.loc.title_id;
-    if (known)         cx += c.Chip(cx, cy, tid, 228, 0x4A2915, 230, 0xFF9A52, 0xFFE2C8, 22.0f, 10.5f) + 6.0f;
-    else if (sfoValid) cx += c.Chip(cx, cy, tid, 210, 0x33280F, 200, 0xC79A3E, 0xF0D48A, 22.0f, 10.5f) + 6.0f;
-    else               cx += c.Chip(cx, cy, tid, 200, 0x1B2129, 170, 0x46525F, 0xB9C3CE, 22.0f, 10.5f) + 6.0f;
-    cx += c.Chip(cx, cy, L"PS3", 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE, 22.0f, 10.5f) + 6.0f;
-    cy += 28.0f; cx = rx;
-    std::wstring rg = ShortRegion(a.loc.region);
-    if (known && !rg.empty()) cx += c.Chip(cx, cy, rg, 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE, 22.0f, 10.5f) + 6.0f;
-    else if (!known) {
-        const wchar_t* lbl = sfoValid ? L"ID n\u00e3o reconhecido" : L"PARAM.SFO ausente";
-        cx += c.Chip(cx, cy, lbl, 210, 0x33280F, 200, 0xC79A3E, 0xF0D48A, 22.0f, 10.5f) + 6.0f;
-    }
+    cx += c.Chip(cx, cy, L"PC", 228, 0x4A2915, 230, 0xFF9A52, 0xFFE2C8, 22.0f, 10.5f) + 6.0f;
+    if (a.loc.pc_layout)
+        cx += c.Chip(cx, cy, L"data\\ + saves\\", 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE, 22.0f, 10.5f) + 6.0f;
+    else if (locatedAny)
+        cx += c.Chip(cx, cy, L"layout alternativo", 210, 0x33280F, 200, 0xC79A3E, 0xF0D48A, 22.0f, 10.5f) + 6.0f;
+    else
+        cx += c.Chip(cx, cy, L"sem jogo", 200, 0x1B2129, 170, 0x46525F, 0xB9C3CE, 22.0f, 10.5f) + 6.0f;
     if (a.loc.sfo.valid && !a.loc.sfo.app_ver.empty() && cx + 62.0f < rx + rightW)
         c.Chip(cx, cy, L"v" + a.loc.sfo.app_ver, 210, 0x141C25, 190, 0x3A4857, 0xC9D3DE, 22.0f, 10.5f);
 
@@ -2136,8 +2119,8 @@ void PaintHome(Canvas& c)
         r.label = L"Localizar o jogo";
         if (locatedAny) {
             r.state = 0;
-            r.detail = a.loc.ok ? (L"EBOOT.ELF encontrado" + (tid.empty() ? L"" : L" \u00b7 " + tid))
-                                : L"EBOOT.BIN encontrado (SELF criptografado)";
+            r.detail = a.loc.ok ? (a.loc.pc_layout ? L"EBOOT.ELF encontrado em data\\" : L"EBOOT.ELF encontrado")
+                                : L"EBOOT.BIN encontrado (protegido)";
         } else {
             r.state = 1; r.detail = L"selecione a pasta do jogo";
             r.btn = L"Escolher pasta\u2026"; r.btnId = ID_CHOOSE_GAMEDIR; r.btnW = 124.0f; r.btnOn = !busy;
@@ -2277,18 +2260,18 @@ void PaintTools(Canvas& c)
     {
         Step& s = steps[0];
         s.num = L"1"; s.title = L"Decriptar EBOOT.BIN (opcional)";
-        s.desc = L"SELF retail \u2192 ELF decriptado com o seu arquivo de chaves (scetool).";
+        s.desc = L"Arquivo protegido \u2192 ELF leg\u00edvel usando o seu arquivo de chaves (scetool).";
         bool haveKeys = !a.settings.keys_path.empty() && util::FileExists(a.settings.keys_path);
         if (a.loc.ok) {
             s.status = L"EBOOT.ELF pronto \u2014 decripta\u00e7\u00e3o n\u00e3o \u00e9 necess\u00e1ria."; s.scol = kOk;
         } else if (a.loc.needs_decrypt) {
-            s.status = haveKeys ? L"EBOOT.BIN SELF encontrado. Chaves: " + util::FileName(a.settings.keys_path)
-                                : L"EBOOT.BIN SELF encontrado. Selecione o seu arquivo de chaves (\"Chaves\u2026\").";
+            s.status = haveKeys ? L"EBOOT.BIN protegido encontrado. Chaves: " + util::FileName(a.settings.keys_path)
+                                : L"EBOOT.BIN protegido encontrado. Selecione o seu arquivo de chaves (\"Chaves\u2026\").";
             s.scol = kWarn; s.btnOn = haveKeys && !busy;
         } else if (!a.loc.bin_path.empty()) {
-            s.status = L"EBOOT.BIN encontrado, mas n\u00e3o \u00e9 um SELF reconhecido."; s.scol = kText2;
+            s.status = L"EBOOT.BIN encontrado, mas n\u00e3o est\u00e1 no formato protegido reconhecido."; s.scol = kText2;
         } else {
-            s.status = L"Nenhum EBOOT.BIN encontrado (s\u00f3 \u00e9 necess\u00e1rio se o dump vier criptografado).";
+            s.status = L"Nenhum EBOOT.BIN encontrado (s\u00f3 \u00e9 necess\u00e1rio se o execut\u00e1vel vier protegido).";
         }
         s.btn = L"Decriptar\u2026"; s.btnId = ID_STEP_DECRYPT;
         s.extra = L"Chaves\u2026"; s.extraId = ID_CHOOSE_KEYS; s.extraOn = a.loc.needs_decrypt && !busy;
@@ -2303,6 +2286,7 @@ void PaintTools(Canvas& c)
                 s.status = L"Conclu\u00eddo: " + std::to_wstring(a.status.lift.ppu_chunks) + L" arquivo(s) PPU \u00b7 " +
                            std::to_wstring(a.status.lift.spu_images) + L" imagem(ns) SPU \u00b7 " +
                            std::to_wstring(a.status.lift.elapsed_seconds) + L" s \u00b7 " + a.status.lift.finished_utc;
+                if (a.status.lift.patches) s.status += L" \u00b7 patches 1.03";
             } else {
                 s.status = L"work\\recomp\\ppu_recomp.h presente (sem lift-state.ini para conferir o hash).";
             }
@@ -2462,13 +2446,13 @@ void PaintConfig(Canvas& c)
 
     float ry = y + 42.0f;
     pathRow(ry, L"Pasta do jogo",
-            L"Cont\u00e9m PS3_GAME (ou USRDIR / EBOOT.ELF). O runtime recebe a pasta acima de PS3_GAME como VFS.",
+            L"Cont\u00e9m data\\ (EBOOT.ELF e arquivos do jogo) e saves\\. O runtime usa esta pasta como raiz.",
             a.settings.game_dir.empty() ? L"(nenhuma pasta selecionada)" : a.settings.game_dir, a.settings.game_dir.empty(),
             ID_CHOOSE_GAMEDIR, L"Alterar pasta\u2026", 134.0f,
             ID_AUTO_GAMEDIR, L"Detectar", 88.0f, true);
     ry += 96.0f;
     pathRow(ry, L"Execut\u00e1vel ELF (avan\u00e7ado)",
-            L"Opcional: for\u00e7a um EBOOT.ELF espec\u00edfico (por exemplo o extra\u00eddo pelo RPCS3). Vazio = detec\u00e7\u00e3o autom\u00e1tica.",
+            L"Opcional: for\u00e7a um EBOOT.ELF espec\u00edfico. Vazio = detec\u00e7\u00e3o autom\u00e1tica.",
             a.settings.elf_override.empty() ? L"Autom\u00e1tico (detec\u00e7\u00e3o na pasta do jogo)" : a.settings.elf_override,
             a.settings.elf_override.empty(),
             ID_CHOOSE_ELF, L"Escolher ELF\u2026", 124.0f,
@@ -2495,7 +2479,8 @@ void PaintConfig(Canvas& c)
         { L"Logs", a.logs_dir },
         { L"SDK", util::Join(util::Join(a.root, L"sdk"), L"ps3recomp") + L"   (ps3recomp v0.20.0)" },
         { L"Projeto", a.root },
-        { L"Chaves", L"O projeto n\u00e3o inclui nem baixa chaves de decripta\u00e7\u00e3o; use o seu pr\u00f3prio arquivo (scetool)." },
+        { L"Saves", a.loc.pc_layout ? a.loc.saves_dir
+                   : util::Join(!a.loc.vfs_root.empty() ? a.loc.vfs_root : a.settings.game_dir, L"saves") },
     };
     float ky = iy + 42.0f;
     int maxLines = std::max(0, (int)((ih - 42.0f - 10.0f) / 21.0f));
@@ -2524,11 +2509,11 @@ void PaintGraphics(Canvas& c)
     const float cw = c.LW() - kContentX - kMargin;
     const float bottom = c.LH() - 58.0f;
     float y = PaintPageHeader(c, L"GR\u00c1FICOS", L"Gr\u00e1ficos",
-        L"Resolu\u00e7\u00e3o, limite de FPS (60\u2013240), cache de shaders D3D12 e notas do backend.");
+        L"Resolu\u00e7\u00e3o, limite de FPS (60\u2013240), cache de shaders D3D12 e patches visuais.");
     const float pad = 20.0f, ix = x0 + pad, iw = cw - 2.0f * pad;
 
     // ---------------------------------------------------------- resolution card
-    const float c1h = 136.0f;
+    const float c1h = 132.0f;
     c.GlassH(x0, y, cw, c1h, 12.0f, 210, 100);
     c.Tracked(L"RESOLU\u00c7\u00c3O DA JANELA", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y + 12.0f, 14.0f, 0);
     c.Text(L"Superf\u00edcie entregue ao runtime (GOW3_WIDTH / GOW3_HEIGHT).",
@@ -2567,7 +2552,7 @@ void PaintGraphics(Canvas& c)
 
     // ---------------------------------------------------------- frame rate card
     float y2 = y + c1h + 10.0f;
-    const float c2h = 122.0f;
+    const float c2h = 116.0f;
     c.GlassH(x0, y2, cw, c2h, 12.0f, 210, 100);
     c.Tracked(L"LIMITE DE QUADROS (FPS)", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y2 + 12.0f, 14.0f, 0);
     c.Text(util::Format(L"Alvo: %d FPS  \u00b7  GOW3_FPS", a.settings.fps), 10.5f, 1, 0xD6DEE7,
@@ -2587,7 +2572,7 @@ void PaintGraphics(Canvas& c)
         c.Text(L"FPS", 8.5f, 0, on ? 0xFFB77C : 0x8491A0, tx, fy + 23.0f, ftileW, 13.0f, 1, 1, false, false);
         c.Reg(ID_FPS_BASE + i, tx, fy, ftileW, ftileH);
     }
-    c.Text(L"Acima de 60 FPS o rel\u00f3gio de quadros/vblank acelera (e o VSync do backend \u00e9 desligado). Jogos presos ao vblank podem rodar mais r\u00e1pido; a taxa real depende do hardware e do EBOOT \u2014 n\u00e3o testado sem o dump.",
+    c.Text(L"Acima de 60 FPS o rel\u00f3gio de quadros/vblank acelera (e o VSync do backend \u00e9 desligado). Jogos presos ao vblank podem rodar mais r\u00e1pido; a taxa real depende do hardware e do jogo \u2014 me\u00e7a na sua m\u00e1quina.",
            10.0f, 0, 0x8491A0, ix, y2 + 84.0f, iw, 28.0f, 0, 0, true, true);
 
     // ---------------------------------------------------------- shaders card
@@ -2690,37 +2675,47 @@ void PaintGraphics(Canvas& c)
              !a.RuntimeActive() && !a.WorkerActive() && hasCache, IcoNone, 10.0f);
     c.Button(ID_SHADER_OPEN_DIR, bx + 106.0f, y3 + 78.0f, 102.0f, 32.0f, L"Abrir pasta", BtnStyle::Ghost, true, IcoFolder, 10.0f);
 
-    // ---------------------------------------------------------- notes card
+    // ---------------------------------------------------------- visual patches card
     float y4 = y3 + c3h + 10.0f;
     float c4h = bottom - y4;
     if (c4h < 70.0f) return;
     c.GlassH(x0, y4, cw, c4h, 12.0f, 210, 100);
     const float panelW = 210.0f;
     const float notesW = iw - panelW - 20.0f;
-    c.Tracked(L"NOTAS DE RENDERIZA\u00c7\u00c3O", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y4 + 10.0f, 13.0f, 0);
-    const wchar_t* bullets[] = {
-        L"D3D12/RSX e HLE v\u00eam do SDK ps3recomp v0.20.0; o launcher orquestra cache, aquecimento e FPS.",
-        L"Op\u00e7\u00f5es internas de God of War III (brilho, HUD, c\u00e2mera) ficam no pr\u00f3prio jogo depois do boot.",
-        L"Resolu\u00e7\u00e3o e FPS passam a valer na pr\u00f3xima vez que o jogo for iniciado pelo bot\u00e3o JOGAR.",
+    c.Tracked(L"APRIMORAMENTOS VISUAIS (PATCHES)", 10.0f, L"Segoe UI", true, 1.8f, kGold, 255, ix, y4 + 10.0f, 13.0f, 0);
+    const float pgap = 8.0f, pw = (notesW - 2.0f * pgap) / 3.0f, pbh = 30.0f;
+    const float py = y4 + 28.0f;
+    struct PatchBtn { int id; const wchar_t* label; bool on; };
+    const PatchBtn pbs[3] = {
+        { ID_PATCH_DOF,  L"Sem Depth of Field", a.settings.patch_dof != 0 },
+        { ID_PATCH_MLAA, L"Sem MLAA",           a.settings.patch_mlaa != 0 },
+        { ID_PATCH_MB,   L"Sem Motion Blur",    a.settings.patch_mb != 0 },
     };
-    float by = y4 + 30.0f;
-    for (const wchar_t* b : bullets) {
-        if (by + 14.0f > y4 + c4h - 4.0f) break;
-        c.Dot(ix + 4.0f, by + 7.0f, 5.0f, kOrange);
-        c.Text(b, 10.5f, 0, 0xC3CDD8, ix + 14.0f, by, notesW, 15.0f, 0, 0, false, true);
-        by += 16.0f;
+    for (int i = 0; i < 3; ++i) {
+        const PatchBtn& pb = pbs[i];
+        c.Button(pb.id, ix + (float)i * (pw + pgap), py, pw, pbh, pb.label,
+                 pb.on ? BtnStyle::OptionOn : BtnStyle::OptionOff, true,
+                 pb.on ? IcoCheck : IcoNone, 10.0f);
+    }
+    if (c4h >= 96.0f) {
+        c.Text(L"Patches verificados do EBOOT 1.03; valem na pr\u00f3xima vez que o jogo for iniciado.",
+               10.0f, 0, 0xA9B6C4, ix, py + pbh + 5.0f, notesW, 15.0f, 0, 0, false, true, true);
     }
 
     const float rx = ix + iw - panelW;
     const float ph = c4h - 14.0f;
     c.RoundFillStroke(rx, y4 + 7.0f, panelW, ph, 9.0f, 0x0A0E14, 222, 0xFFFFFF, 24, 1.0f);
     struct KV { const wchar_t* k; std::wstring v; uint32_t col; };
+    int patchesOn = (a.settings.patch_dof != 0 ? 1 : 0) + (a.settings.patch_mlaa != 0 ? 1 : 0) +
+                    (a.settings.patch_mb != 0 ? 1 : 0);
+    std::wstring patchTxt = patchesOn == 0 ? std::wstring(L"desligados")
+                          : patchesOn == 3 ? std::wstring(L"3 ativos")
+                                           : std::to_wstring(patchesOn) + L" ativo(s)";
     std::vector<KV> kvs = {
         { L"Runtime", a.status.runtime_exe ? L"compilado" : L"n\u00e3o compilado", a.status.runtime_exe ? kOk : 0xE3C27E },
         { L"Lift", a.status.lift_header ? L"presente" : L"ausente", a.status.lift_header ? kOk : 0xE3C27E },
-        { L"Jogo", a.loc.ok ? L"localizado" : (a.loc.needs_decrypt ? L"SELF" : L"n\u00e3o localizado"), a.loc.ok ? kOk : 0xE3C27E },
-        { L"SPU", a.status.lift.spu_images > 0 ? std::to_wstring(a.status.lift.spu_images) + L" imagem(ns) lifted" : L"sem imagens lifted",
-          a.status.lift.spu_images > 0 ? kOk : 0xE3C27E },
+        { L"Jogo", a.loc.ok ? L"localizado" : (a.loc.needs_decrypt ? L"protegido" : L"n\u00e3o localizado"), a.loc.ok ? kOk : 0xE3C27E },
+        { L"Patches", patchTxt, patchesOn > 0 ? kOk : 0x8491A0 },
     };
     float ky = y4 + 13.0f;
     const float step = std::min(16.0f, (ph - 10.0f) / 4.0f);
@@ -2988,10 +2983,10 @@ void OnAction(HWND hwnd, int id)
         case ID_CHOOSE_GAMEDIR: {
             std::wstring dir;
             std::wstring start = util::DirExists(a.settings.game_dir) ? a.settings.game_dir : a.root;
-            if (PickFolder(hwnd, L"Selecione a pasta do jogo (cont\u00e9m PS3_GAME ou USRDIR)", start, dir)) {
+            if (PickFolder(hwnd, L"Selecione a pasta do jogo (cont\u00e9m data\\ e saves\\)", start, dir)) {
                 a.SetGameDir(dir);
                 if (a.loc.ok) a.ShowToast(L"Jogo localizado: " + util::FileName(a.loc.elf_path), 4500);
-                else if (a.loc.needs_decrypt) a.ShowToast(L"EBOOT.BIN encontrado (SELF criptografado).", 5000);
+                else if (a.loc.needs_decrypt) a.ShowToast(L"EBOOT.BIN encontrado (protegido).", 5000);
                 else a.ShowToast(L"Pasta salva, mas o jogo n\u00e3o foi localizado.", 5000);
             }
             break;
@@ -3002,12 +2997,12 @@ void OnAction(HWND hwnd, int id)
             break;
         case ID_CHOOSE_ELF: {
             COMDLG_FILTERSPEC spec[] = {
-                { L"ELF do PS3 (*.elf)", L"*.elf;*.ELF" },
+                { L"ELF do jogo (*.elf)", L"*.elf;*.ELF" },
                 { L"Todos os arquivos (*.*)", L"*.*" },
             };
             std::wstring f;
             std::wstring start = a.loc.ok ? a.loc.elf_path : a.settings.game_dir;
-            if (PickFile(hwnd, L"Escolha o EBOOT.ELF decriptado", spec, 2, start, f)) {
+            if (PickFile(hwnd, L"Escolha o EBOOT.ELF", spec, 2, start, f)) {
                 a.SetElfOverride(f);
                 a.ShowToast(a.loc.ok ? L"ELF selecionado." : L"ELF selecionado, mas n\u00e3o foi aceito (veja o aviso).", 5000);
             }
@@ -3031,6 +3026,19 @@ void OnAction(HWND hwnd, int id)
             a.SetKeysPath(L"");
             a.ShowToast(L"Arquivo de chaves removido das configura\u00e7\u00f5es.", 3000);
             break;
+        case ID_PATCH_DOF:
+        case ID_PATCH_MLAA:
+        case ID_PATCH_MB: {
+            int* v = id == ID_PATCH_DOF ? &a.settings.patch_dof
+                  : id == ID_PATCH_MLAA ? &a.settings.patch_mlaa : &a.settings.patch_mb;
+            *v = *v ? 0 : 1;
+            a.SaveSettingsFile();
+            const wchar_t* name = id == ID_PATCH_DOF ? L"Sem Depth of Field"
+                                : id == ID_PATCH_MLAA ? L"Sem MLAA" : L"Sem Motion Blur";
+            a.ShowToast(util::Format(L"%s: %s (vale na pr\u00f3xima vez que o jogo for iniciado).",
+                                     name, *v ? L"LIGADO" : L"DESLIGADO"), 3600);
+            break;
+        }
         case ID_UPDATE_CHECK:
             if (!a.UpdateBusy()) a.StartUpdateCheck(true);
             break;

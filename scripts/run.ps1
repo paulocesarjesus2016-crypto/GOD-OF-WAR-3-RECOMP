@@ -1,7 +1,8 @@
 # Abre o launcher (padrao) ou roda o runtime direto no console.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\run.ps1
-#   ... -Runtime -Elf game\PS3_GAME\USRDIR\EBOOT.ELF -Width 1920 -Height 1080
+#   ... -Runtime -Elf game\data\EBOOT.ELF -Width 1920 -Height 1080
+#   (layout legado game\PS3_GAME\USRDIR\EBOOT.ELF tambem e aceito)
 param(
     [switch]$Runtime,
     [string]$Elf = '',
@@ -22,11 +23,19 @@ if (-not $Runtime) {
 
 if (-not (Test-Path $script:G3RuntimeExe)) { Fail "Runtime nao compilado: $($script:G3RuntimeExe). Rode scripts\build-runtime.ps1" }
 if (-not $Elf) {
-    $Elf = Join-Path $script:G3GameDir 'PS3_GAME\USRDIR\EBOOT.ELF'
-    if (-not (Test-Path $Elf)) { Fail 'Passe -Elf <EBOOT.ELF> (ou copie o jogo para game\PS3_GAME\USRDIR\EBOOT.ELF).' }
+    $pcElf = Join-Path $script:G3GameDir 'data\EBOOT.ELF'
+    $legacyElf = Join-Path $script:G3GameDir 'PS3_GAME\USRDIR\EBOOT.ELF'
+    if (Test-Path $pcElf) { $Elf = $pcElf }
+    elseif (Test-Path $legacyElf) { $Elf = $legacyElf }
+    else { Fail 'Passe -Elf <EBOOT.ELF> (ou copie o jogo para game\data\EBOOT.ELF).' }
 }
 if (-not (Test-Path $Elf)) { Fail "EBOOT.ELF nao encontrado: $Elf" }
-if (-not $VfsRoot) { $VfsRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Resolve-Path $Elf).Path)) }
+if (-not $VfsRoot) {
+    $fullElf = (Resolve-Path $Elf).Path
+    $exeDir = Split-Path -Parent $fullElf
+    if ((Split-Path -Leaf $exeDir) -ieq 'data') { $VfsRoot = Split-Path -Parent $exeDir }
+    else { $VfsRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $fullElf)) }
+}
 
 $env:GOW3_WIDTH = "$Width"
 $env:GOW3_HEIGHT = "$Height"

@@ -8,7 +8,7 @@
 // Launcher settings and simple UTF-8 key=value files (launcher.ini, lift-state.ini).
 
 struct Settings {
-    std::wstring game_dir;       // folder that holds PS3_GAME / USRDIR / EBOOT.*
+    std::wstring game_dir;       // game folder: PC layout (data\ + saves\) or legacy layout
     std::wstring elf_override;   // optional explicit EBOOT.ELF (overrides detection)
     std::wstring keys_path;      // optional scetool-format key file, only for decrypt
     int music = 1;               // background music (embedded RCDATA 101, or local override)
@@ -16,6 +16,9 @@ struct Settings {
     int shader_cache = 1;        // persistent D3D12 shader cache (work\shadercache)
     int shader_opt_seconds = 60; // one-time shader/pipeline warm-up duration (GOW3_WARMUP_SECONDS)
     int fps = 60;                // frame clock target 60..240 (GOW3_FPS)
+    int patch_dof = 0;           // Disable Depth of Field (GOW3_PATCH_DOF, EBOOT 1.03)
+    int patch_mlaa = 0;          // Disable MLAA (GOW3_PATCH_MLAA, EBOOT 1.03)
+    int patch_mb = 0;            // Disable Motion Blur (GOW3_PATCH_MB, EBOOT 1.03)
     int width = 1280;            // runtime presentation surface (GOW3_WIDTH)
     int height = 720;            // (GOW3_HEIGHT)
     int64_t last_play_utc = 0;   // unix seconds of the last JOGAR launch (0 = never)

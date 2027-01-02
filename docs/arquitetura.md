@@ -35,17 +35,17 @@ C++20, Win32 + GDI+ (`#include <objidl.h>` antes de `<gdiplus.h>`), compilado co
 | Arquivo | Responsabilidade |
 |---|---|
 | `util.h/.cpp` | Caminhos (`Join`, `Parent`, `FileName`, `ExeDir`, `EnsureDir`), UTF-8/OEM, **SHA-256 via bcrypt**, `ReadTailText` (tail eficiente de log UTF-8), `QuoteArg`, formatação (`Format`), timestamps |
-| `sfo.h/.cpp` | Parser de `PARAM.SFO` (`\0PSF`, formato 0x0404/0x0204, tabela de chaves/valores com verify de limites, rejeita truncado/offset inválido/magic errado). TITLE_IDs conhecidos: `BCUS98231`, `BCES00533` |
-| `settings.h/.cpp` | `Settings` (game_dir, elf_override, keys_path, music, update_check, width/height, `shader_cache`, `shader_opt_seconds`, `fps`) + INI `key=value` UTF-8 em `build\launcher\launcher.ini` (`fps` aceita 60..240, `shader_opt_seconds` 15..600, fora da faixa volta ao padrão); `LoadKeyValues` lê `work\lift-state.ini` e os INIs de atualização |
+| `sfo.h/.cpp` | Parser de `PARAM.SFO` (`\0PSF`, formato 0x0404/0x0204, tabela de chaves/valores com verify de limites, rejeita truncado/offset inválido/magic errado). TITLE_IDs conhecidos: `BCUS98111` (América do Norte), `BCUS98231` (América do Norte, Blu-ray), `BCES00533` (Europa, Blu-ray) |
+| `settings.h/.cpp` | `Settings` (game_dir, elf_override, keys_path, music, update_check, width/height, `shader_cache`, `shader_opt_seconds`, `fps`, `patch_dof`/`patch_mlaa`/`patch_mb`) + INI `key=value` UTF-8 em `build\launcher\launcher.ini` (`fps` aceita 60..240, `shader_opt_seconds` 15..600, patches aceitam 0/1, fora da faixa volta ao padrão); `LoadKeyValues` lê `work\lift-state.ini` e os INIs de atualização |
 | `shaderopt.h/.cpp` | Namespace `sopt`: caminhos do cache/estado (`work\shadercache`, `work\shader-opt-state.ini`), `ScanCache` (`V_<hash>_<len>.bin`/`P_<hash>_<len>.bin`, contagem V/P/tamanho), `ClearCache` (apaga só esses binários), `FormatBytes`/`SummaryText`, `LoadState`/`SaveState`/`DeleteState` (`State::ReadyFor` exige `status=ok` e mesmo SHA-256 do ELF), `ParseWarmupComplete` (lê `[warmup] complete seconds=.. frames=..` do log) |
-| `locate.h/.cpp` | `LocateGame(input)`: aceita pasta ou arquivo, BFS até 4 níveis, ignora pastas de trabalho, classifica executáveis (`PS3 PPU`, `SELF`, `ELF x86-64/PS4`, `outro`), lê `PARAM.SFO`, deriva layout (`ok`, `needs_decrypt`, `vfs_root`, avisos, `problem`). `QueryRuntimeStatus`: EXE do runtime, `work\recomp\ppu_recomp.h`, contagem de fontes PPU, `work\lift-state.ini` e conferência de hash |
-| `app.h/.cpp` | `AppState`: `Init/Refresh`, seletores de jogo/ELF/chaves/resolução/FPS (`SetFps`), `Preconditions`/`CanPlay`, `LaunchRuntime` (monta ambiente `GOW3_*`/`PS3_*` — inclui `GOW3_FPS`, `GOW3_SHADER_CACHE_DIR` ou `RSX_NO_SHADER_DISK_CACHE=1` —, log redirecionado em `work\logs\runtime-<timestamp>.log`, `CREATE_NO_WINDOW` e `STARTUPINFO.wShowWindow=SW_SHOWNORMAL`; `SpawnLogged` aceita o show state e usa `SW_HIDE` só nos workers PowerShell), otimização de shaders (`CanShaderOptimize`, `ShaderOptimizeReady`, `StartShaderOptimize` com `GOW3_WARMUP_SECONDS`/`GOW3_FPS`/`GOW3_SHADER_CACHE_DIR`, `FinishShaderOptimize`, `ClearShaderCache`, estado em `work\shader-opt-state.ini`, log `work\logs\shader-optimize.log`), `StartWorker`/`CancelWorker`/`Poll` para as 4 tarefas em segundo plano, autoatualização (`StartUpdateCheck`/`StartUpdateDownload`/`StartUpdateApply`/`PollUpdate` com `UpdatePhase`: Idle → Checking → Downloading → Applying), toast, leitura do log atual |
-| `ui.h/.cpp` | Janela Win32 sem moldura + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), barra lateral com status do jogo e 5 seções (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), barra de título com alternador **MÚSICA** (MCI) e pill **ONLINE**, arte de fundo em bitmap (Kratos; override local ou `RCDATA 102` embutido via `SHCreateMemStream` + GDI+) com cartões de vidro translúcido (`GlassH`) e fallback procedural vetorial, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse na saída, timer de 250 ms chamando `Poll` e `music::Tick`, checagem automática de atualização ao abrir, **JOGAR** minimiza o launcher, localiza a janela `ps3recomp_d3d12` do PID do runtime (`EnumWindows`), mostra/traz para frente e restaura o launcher quando o runtime termina (o aquecimento de shaders continua oculto) (silenciosa; toast + selo **NOVA** quando há versão nova), fechamento automático para o `-Apply` trocar o EXE, atalhos. A seção **Gráficos** tem 4 cartões: resolução (136 px), limite de FPS com 8 tiles `60..240` (`ID_FPS_BASE`), otimização de shaders/pipelines (186 px: pill de status, cache em disco, estado, **Otimizar agora/Refazer**, **Limpar cache**, **Abrir pasta**, tempo de aquecimento `30/60/120/180/300 s`, toggle de cache) e notas + mini painel Runtime/Lift/Jogo/SPU |
+| `locate.h/.cpp` | `LocateGame(input)`: aceita pasta ou arquivo, BFS até 4 níveis, ignora pastas de trabalho, classifica executáveis (`PS3 PPU`, `SELF`, `ELF x86-64/PS4`, `outro`), lê `PARAM.SFO`, deriva layout (`ok`, `needs_decrypt`, `vfs_root`, `pc_layout`/`data_dir`/`saves_dir`, avisos, `problem`). Layout PC (`<root>\data\EBOOT.ELF` + `<root>\saves\`) tem prioridade de escolha sobre o legado (`PS3_GAME\USRDIR`), que continua aceito com aviso. `QueryRuntimeStatus`: EXE do runtime, `work\recomp\ppu_recomp.h`, contagem de fontes PPU, `work\lift-state.ini` (`elf_sha256`, `ppu_hash`, `patches`, chunks, imagens SPU, tempo) e conferência de hash |
+| `app.h/.cpp` | `AppState`: `Init/Refresh`, seletores de jogo/ELF/chaves/resolução/FPS (`SetFps`), `Preconditions`/`CanPlay`, `LaunchRuntime` (monta ambiente `GOW3_*`/`PS3_*` — inclui `GOW3_FPS`, `GOW3_PATCH_DOF`/`GOW3_PATCH_MLAA`/`GOW3_PATCH_MB` conforme os toggles, `PS3_SAVES_ROOT` no layout PC, `GOW3_SHADER_CACHE_DIR` ou `RSX_NO_SHADER_DISK_CACHE=1` —, log redirecionado em `work\logs\runtime-<timestamp>.log`, `CREATE_NO_WINDOW` e `STARTUPINFO.wShowWindow=SW_SHOWNORMAL`; `SpawnLogged` aceita o show state e usa `SW_HIDE` só nos workers PowerShell), otimização de shaders (`CanShaderOptimize`, `ShaderOptimizeReady`, `StartShaderOptimize` com `GOW3_WARMUP_SECONDS`/`GOW3_FPS`/`GOW3_SHADER_CACHE_DIR`/patches/`PS3_SAVES_ROOT`, `FinishShaderOptimize`, `ClearShaderCache`, estado em `work\shader-opt-state.ini`, log `work\logs\shader-optimize.log`), `StartWorker`/`CancelWorker`/`Poll` para as 4 tarefas em segundo plano, autoatualização (`StartUpdateCheck`/`StartUpdateDownload`/`StartUpdateApply`/`PollUpdate` com `UpdatePhase`: Idle → Checking → Downloading → Applying), toast, leitura do log atual |
+| `ui.h/.cpp` | Janela Win32 sem moldura + GDI+: tema escuro, 1180×760 lógicos escalados por DPI (por monitor v2), barra lateral com status do jogo e 5 seções (Início, Mods / Dublagem, Configurações, Gráficos, Atualizações), barra de título com alternador **MÚSICA** (MCI) e pill **ONLINE**, arte de fundo em bitmap (Kratos; override local ou `RCDATA 102` embutido via `SHCreateMemStream` + GDI+) com cartões de vidro translúcido (`GlassH`) e fallback procedural vetorial, hit-testing por retângulos registrados a cada pintura, hover/press, file/folder pickers (`IFileOpenDialog`), roda do mouse na saída, timer de 250 ms chamando `Poll` e `music::Tick`, checagem automática de atualização ao abrir, **JOGAR** minimiza o launcher, localiza a janela `ps3recomp_d3d12` do PID do runtime (`EnumWindows`), mostra/traz para frente e restaura o launcher quando o runtime termina (o aquecimento de shaders continua oculto) (silenciosa; toast + selo **NOVA** quando há versão nova), fechamento automático para o `-Apply` trocar o EXE, atalhos. Textos de interface sem termos de PS3/TITLE_ID/região: chips `PC`, `data\ + saves\`, `vX`; seção **Configurações** mostra os caminhos de `data\` e `saves\`; seção **Gráficos** tem 4 cartões: resolução (132 px), limite de FPS com 8 tiles `60..240` (`ID_FPS_BASE`), otimização de shaders/pipelines (116 px: pill de status, cache em disco, estado, **Otimizar agora/Refazer**, **Limpar cache**, **Abrir pasta**, tempo de aquecimento `30/60/120/180/300 s`, toggle de cache) e **APRIMORAMENTOS VISUAIS (PATCHES)** (186 px: 3 toggles **Sem Depth of Field**, **Sem MLAA**, **Sem Motion Blur** — `ID_PATCH_DOF=190`, `ID_PATCH_MLAA`, `ID_PATCH_MB` —, contador de patches ativos e nota de que valem só para o EBOOT 1.03) + notas + mini painel Runtime/Lift/Jogo/SPU |
 | `res.h/.cpp` | Acesso aos recursos `RCDATA` embutidos no EXE: `kMusicId=101` (MP3 de fundo), `kHeroId=102` (`hero.jpg`) e `kUpdateScriptId=103` (`scripts\update.ps1`), via `FindResourceW`/`LoadResource` |
 | `update.h/.cpp` | Comparação numérica de versões (`CompareVersions`), leitura de `work\update-state.ini` (`upd::Info`, `HasUpdate`) e de `work\update\result.ini` (`DownloadResult`), extração do script de atualização embutido (`ExtractScript`, cópia temporária autodeletável com fallback para `scripts\update.ps1`) |
 | `music.h/.cpp` | Trilha de fundo em loop via MCI (`mciSendStringW`, `winmm.lib`): a faixa vem embutida no EXE (recurso `RCDATA 101`, lido via `res.h`, gerado por `llvm-rc` a partir de `launcher\assets\music.mp3`); `EmbeddedPath` extrai uma vez para `%TEMP%\gow3-recomp-bgm-<pid>.mp3`, `Resolve` prefere um arquivo local (`FindFile` em `launcher\assets`, `assets\` ao lado do EXE e ao lado do EXE) e cai no embutido; `Start`/`Stop`/`Playing`/`Tick` (recomeça quando o MCI reporta `stopped`); `Shutdown` para e apaga o temporário |
 | `main.cpp` | `wWinMain`: `--self-test`, `--game`, `--tab` (0..4), `--help`, `--version`; inicializa COM STA, common controls, GDI+, DPI awareness e `AppState` |
-| `selftest.h/.cpp` | 108 verificações sem interface (util, SFO, INI, configurações `fps`/`shader_cache`/`shader_opt_seconds`, `LocateGame`, `QueryRuntimeStatus`, `AppState` incluindo `SetFps`/`ClearShaderCache`/`StartShaderOptimize`, `ReadTailText`, áudio e arte embutidos, `upd` — versões, `update-state.ini`, `result.ini` e script `RCDATA 103`, e `sopt` — caminhos, `ScanCache`/`SummaryText`/`FormatBytes`, estado `running`/`ok`/`error`, `ReadyFor`, `ParseWarmupComplete`, `ClearCache`/`DeleteState`) gravando relatório texto e retornando 0/1 |
+| `selftest.h/.cpp` | 124 verificações sem interface (util, SFO, INI, configurações `fps`/`shader_cache`/`shader_opt_seconds`/`patch_dof`/`patch_mlaa`/`patch_mb`, `LocateGame` — incluindo layout PC `data\` + `saves\` e retrocompatibilidade com o layout legado —, `QueryRuntimeStatus` com `ppu_hash`/`patches`, `AppState` incluindo `SetFps`/`ClearShaderCache`/`StartShaderOptimize`/layout PC, `ReadTailText`, áudio e arte embutidos, `upd` — versões, `update-state.ini`, `result.ini` e script `RCDATA 103`, e `sopt` — caminhos, `ScanCache`/`SummaryText`/`FormatBytes`, estado `running`/`ok`/`error`, `ReadyFor`, `ParseWarmupComplete`, `ClearCache`/`DeleteState`) gravando relatório texto e retornando 0/1 |
 
 Decisões do launcher:
 
@@ -96,7 +96,9 @@ Derivado de `sdk/ps3recomp/templates/project`. O `CMakeLists.txt`:
 `main.cpp` (runner do template, editado):
 
 - aceita `Gow3Recomp.exe <EBOOT.ELF> [vfs-root]`; também lê `GOW3_ELF`;
-- `PS3_VFS_ROOT` ou derivação `<root>/PS3_GAME/USRDIR/EBOOT.elf → <root>`;
+- **layout PC** (padrão): `<root>/data/` contém o que o `USRDIR` continha (`EBOOT.ELF`, `.PSARC`, `CINEMATICS`, `SOUNDS`…) e `<root>/saves/` guarda saves e `trophies/`. A derivação reconhece `<root>/data/EBOOT.elf → <root>` (marcador: existe `<root>/data` e não `<root>/PS3_GAME`) ou `PS3_VFS_ROOT`; o legado `<root>/PS3_GAME/USRDIR/EBOOT.elf → <root>` continua funcionando. O runtime loga `[boot] layout: PC (data/ + saves/)` ou `[boot] layout: PS3 legado (PS3_GAME/USRDIR)` e, no layout PC, cria `<root>/saves` e `<root>/saves/trophies` e define `PS3_SAVES_ROOT`;
+- **patches de instrução** (ver `pipeline.md`): `GOW3_PATCH_DOF`, `GOW3_PATCH_MLAA`, `GOW3_PATCH_MB` (`0`/`1`, padrão `0`; o launcher passa conforme os toggles da aba Gráficos). O runtime confere as palavras originais na memória do convidado antes de ligar os guards (`g_port_patch_dof`/`g_port_patch_mlaa`/`g_port_patch_mb`), loga `[boot] patches: DoF=.. MLAA=.. MotionBlur=..` e zera a flag de MLAA em `0x0052BF2C` quando o patch de MLAA está ativo; se o EBOOT não for o 1.03 esperado loga `[boot] patches: EBOOT nao e a versao 1.03 esperada - patches desativados`;
+- **PARAM.SFO**: procura `PS3_GAME/PARAM.SFO`, `data/PARAM.SFO` e `PARAM.SFO` na raiz do VFS; sem SFO usa `TITLE_ID` `BCUS98111`;
 - janela via `GOW3_WIDTH` / `GOW3_HEIGHT` (padrão 1280×720) e título
   `PS3_TITLE` (padrão `God of War III`);
 - backend RSX escolhido em tempo de compilação: no Windows, **D3D12**
@@ -112,10 +114,19 @@ Derivado de `sdk/ps3recomp/templates/project`. O `CMakeLists.txt`:
   Ressalva: acima de 60 FPS o vblank/relógio de quadros do GCM acelera junto, então
   jogos presos ao vblank podem rodar mais rápido; não testado com GOW3;
 - **cache de shaders**: `GOW3_SHADER_CACHE_DIR` é mapeado para
-  `RSX_SHADER_CACHE_DIR` (e limpa `RSX_NO_SHADER_DISK_CACHE`); o cache persistente
-  do SDK grava `V_<hash>_<len>.bin` / `P_<hash>_<len>.bin` na pasta indicada
-  (`work\shadercache` pelo launcher). Com o cache desligado o launcher passa
-  `RSX_NO_SHADER_DISK_CACHE=1`. Os PSOs D3D12 ficam só em memória;
+  `RSX_SHADER_CACHE_DIR` (e limpa `RSX_NO_SHADER_DISK_CACHE`); o patch do SDK
+  faz o backend D3D12 real (`rsx_d3d12_backend.c`) gravar e ler
+  `V_<hash>_<len>.bin` / `P_<hash>_<len>.bin` na pasta indicada
+  (`work\shadercache` pelo launcher), com formato próprio `3GSC` (cabeçalho com
+  magic/versão/stage/tamanhos/hash; o texto HLSL de origem é guardado no arquivo
+  e comparado no load, então colisão de hash não devolve bytecode errado; arquivo
+  inválido é rejeitado e recompilado). Antes só o `rsx_live_draw.c` (não usado
+  pelo GOW3) usava o cache; o contador do launcher (`sopt::IsShaderCacheName`)
+  reconhece os dois formatos. O log `[shader-disk-cache] (d3d12)` mostra
+  `enabled dir=...` no boot e `hits/misses/writes/rejects` a cada marco de
+  progresso. Com o cache desligado o launcher passa `RSX_NO_SHADER_DISK_CACHE=1`.
+  Os PSOs D3D12 em memória continuam com cache próprio (`VP_FP_CACHE=2048` no
+  backend).
 - **aquecimento**: `GOW3_WARMUP_SECONDS` (>0) faz o `frame_clock` encerrar o
   runtime ao completar o tempo com `[warmup] complete seconds=<n> frames=<n>` +
   `ps3_host_quit("warm-up complete")`; o launcher usa isso para rodar uma vez antes
@@ -125,9 +136,13 @@ Derivado de `sdk/ps3recomp/templates/project`. O `CMakeLists.txt`:
   interpretado por fallback; o interpretador SPU do SDK segue apenas no micro-passo
   de código gerado em runtime (SMC). HLE e RSX/D3D12 continuam sendo camadas do SDK
   (`sdk/ps3recomp`, baixado pristino e patchado por `scripts\apply-sdk-patches.ps1`
-  com `scripts\patches\gow3recomp-v0.20.0.patch`: escala da saída no D3D12 + getter
-  de resolução, janela do jogo forçada visível (`ShowWindow`/`SetForegroundWindow`
-  em `create_window`), hold do workload RsxSync wid 11 e helpers de taskset SPU).
+  com `scripts\patches\gow3recomp-v0.20.0.patch`, 7 arquivos: escala da saída no
+  D3D12 + getter de resolução, janela do jogo forçada visível
+  (`ShowWindow`/`SetForegroundWindow` em `create_window`), hold do workload
+  RsxSync wid 11, helpers de taskset SPU, cache persistente de shaders no backend
+  D3D12 real e layout PC no VFS/saves/troféus: `sys_fs.c` tenta o caminho legado
+  e depois mapeia para `<prefixo>/data/...`; `cellSaveData.c` usa
+  `PS3_SAVES_ROOT`; `sceNpTrophy.c` usa `PS3_SAVES_ROOT/trophies`).
 
 O runtime é independente do launcher; `scripts\run.ps1 -Runtime` o executa
 direto no console.
@@ -138,6 +153,7 @@ Ver [`pipeline.md`](pipeline.md). Resumo:
 
 ```
 EBOOT.ELF ── ppu_loader ──▶ work\meta\<stem>.{functions,image,imports,loader}.json
+          ── ppu_hash ────▶ hash PPU (formato RPCS3) → lista de patches por versão
           ── ppu_lifter ──▶ work\recomp\ppu_recomp.h, ppu_recomp_*.cpp, ppu_recomp.c
           ── gen_hle_nids▶ work\recomp\ppu_hle_nids.cpp
           ── extract_spu_images ──▶ work\spu\images\*.elf
@@ -146,8 +162,9 @@ EBOOT.ELF ── ppu_loader ──▶ work\meta\<stem>.{functions,image,imports,
 ```
 
 `work\lift-state.ini` guarda: `version`, `finished_utc`, `elf` (relativo ao
-projeto quando possível), `elf_sha256`, `ppu_chunks`, `spu_images`,
-`chunk_lines`, `elapsed_seconds`.
+projeto quando possível), `elf_sha256`, `ppu_hash`, `patches` (1 quando o lift
+saiu com a lista verificada de patches de instrução), `ppu_chunks`,
+`spu_images`, `chunk_lines`, `elapsed_seconds`.
 
 ## 4. Decriptação (`tools/decrypt_self.py` + `scripts/decrypt-eboot.ps1`)
 
@@ -161,9 +178,13 @@ projeto quando possível), `elf_sha256`, `ppu_chunks`, `spu_images`,
 
 - **Alvo é o jogo de PS3**, não o remaster de PS4: ELF x86-64/PS4 é rejeitado na
   detecção com mensagem explícita.
-- **TITLE_IDs**: apenas `BCUS98231` (América do Norte) e `BCES00533` (Europa)
-  são reconhecidos; qualquer outro é aceito com aviso, sem inventar IDs nem
-  layouts.
+- **Layout PC**: o padrão é `<pasta do jogo>\data\` (conteúdo do antigo
+  `USRDIR`) + `<pasta do jogo>\saves\`; o layout de disco `game\PS3_GAME\USRDIR\`
+  continua aceito (com aviso de layout alternativo). O `EBOOT.ELF` decriptado e o
+  runtime compilado continuam necessários — nada de dados do jogo no repositório.
+- **TITLE_IDs**: `BCUS98111` (América do Norte), `BCUS98231` (América do Norte,
+  Blu-ray) e `BCES00533` (Europa, Blu-ray) são reconhecidos; qualquer outro é
+  aceito com aviso, sem inventar IDs nem layouts.
 - **Sem dados do jogo no projeto**: `game/` nasce vazio; `work/` e `build/` são
   gerados; `.gitignore` cobre todos.
 - **Valores que variam por patch/região** (caminho do jogo, ELF, chaves,

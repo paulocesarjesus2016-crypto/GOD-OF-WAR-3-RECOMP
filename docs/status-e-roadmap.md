@@ -59,6 +59,22 @@ falso).
 | Launcher v0.2.5 | Recompilado sem erros nem warnings (12 fontes): `build\launcher\Gow3Launcher.exe` 15.676.928 bytes (15.309 KB), SHA-256 `38ac48d3f135599384db3c16369486c366a28fd071a15be8c2078f899b1aaca0`; `--self-test`: **108/108** passando. Cópia atualizada em `gow3-recomp` (`build\launcher`, raiz) e `Nova pasta (2)` (`build\launcher`, raiz), com `build\runtime\Gow3Recomp.exe` v0.2.5 em ambas |
 | Limitação honesta | O foco em primeiro plano após clicar JOGAR não foi confirmado em teste automatizado sem desktop interativo; o clique físico do mouse também não foi usado (o atalho `Enter`/`VK_RETURN` dispara o mesmo `OnAction(hwnd, ID_PLAY)`). Continua não verificado: gameplay além da intro, menus, áudio, save, FPS/frametime e uso de GPU/CPU/VRAM/RAM |
 
+### v0.2.6 — layout PC, patches visuais (1.03) e cache de shaders no backend real
+
+| Item | Resultado |
+|---|---|
+| Lift 1.03 com patches (`scripts\lift.ps1` + `scripts\ppu_hash.py` + `scripts\patches\ppu-insn-patches-1.03.json`) | O `EBOOT.ELF` local tem PPU hash `19724fde16a5b111b7b4d2a065f5dccaf8e01962` (bloco 1.03 do `patch.yml` do RPCS3; o `PARAM.SFO` é BCUS98111 01.00) e SHA-256 `fc8e9fae76de774127992689f2336185468ed4fc0ca97e5dafdef11d22fe18ef`. Re-lift completo com `-Jobs 4`: `LIFT_EXIT=0`, `elapsed_seconds=301`, `patches=1`, log do lifter com `insn-patches: 3`; `work\recomp` tem 80 chunks; 78 arquivos idênticos ao backup anterior (mesmo mtime) e 4 diferem (`ppu_hle_nids.cpp` com `cellVideoOut_get_current_resolution`, `ppu_recomp_003.cpp` com guards de DoF/MB e `ppu_recomp_004.cpp`/`ppu_recomp_013.cpp` com o guard de MLAA; 2 funções em 013). Grep confirma os 3 blocos `/* insn patch ... */`. `lift.ps1` só passa a lista quando o hash é o 1.03; `-NoSpu` agora conta as imagens já extraídas para o `spu_images` do estado. |
+| Patch do SDK | `scripts\patches\gow3recomp-v0.20.0.patch`: 27.914 bytes, **7 arquivos** (412 inserções, 20 remoções): `cellVideoOut.c`, `rsx_d3d12_backend.c`, `cellSpurs.c`, `spu_workload.c`, `sys_fs.c` (fallback `ps3_vfs_ps3game_fallback` tenta o caminho legado e depois mapeia `/PS3_GAME/USRDIR/`, `/PS3_GAME/`, `/USRDIR/` e sufixos para `<prefixo>/data/...` se existir), `cellSaveData.c` (`PS3_SAVES_ROOT`), `sceNpTrophy.c` (`PS3_SAVES_ROOT/trophies` com fallback `PS3_GAMEDATA_ROOT`). Validado: `git apply --check`/aplicação em cópia pristina do zip do SDK gera árvore idêntica byte a byte à de `sdk\ps3recomp`; `apply-sdk-patches.ps1` responde "ja aplicado" no SDK atual. O cache de shaders do backend D3D12 real (`rsx_d3d12_backend.c`) usa o formato `3GSC` (cabeçalho magic/versão/stage/tamanhos/hash + fonte HLSL para conferência), nomes `V_<hash16>_<len8>.bin`/`P_<hash16>_<len8>.bin`, `VP_FP_CACHE=2048` em memória permanece. |
+| Build do runtime v0.2.6 | `scripts\build-runtime.ps1`: `BUILD_EXIT=0`; `build\runtime\Gow3Recomp.exe` **118.486.016 bytes** (113,0 MB), mtime 01/01/2027 22:32:01, SHA-256 `9f1248a1c46979f1fd1ad5a2f6beb05747fb1b1ebb235522a90f8699d331af1d`; sem a string `spin2eb0` no EXE. O build anterior (22:26:31) estava contaminado por um `ppu_recomp_005.cpp.obj` obsoleto com instrumentação de diagnóstico; o objeto foi apagado, o chunk recompilado (`[1/3] Building CXX ... ppu_recomp_005.cpp.obj; [2/3] Linking`) em 01:41 e o EXE antigo substituído. |
+| Harness PC (120 s) — layout e boot | Raiz `...\Temp\opencode\v23\pcroot` com junção `data` → `J:\...\PS3_GAME\USRDIR`, `saves\` e `PARAM.SFO` na raiz; runtime iniciado com `<pcroot>\data\EBOOT.ELF <pcroot>` e `GOW3_PATCH_DOF=1;GOW3_PATCH_MLAA=1;GOW3_PATCH_MB=1;PERF=1;AUDIO_RATE=1;PS3_MUTE=1;AUDIO_PEAK=1;AUDIO_WAV=work\audio_pcA.f32;GOW3_SHADER_CACHE_DIR=work\shadercache_pcA`. Log: `[boot] shader cache: work\shadercache_pcA`, `[boot] PC layout: data=.../pcroot/data saves=.../pcroot/saves`, `[boot] VFS root: .../pcroot`, `[boot] layout: PC (data/ + saves/)`, `[boot] patches: DoF=1 MLAA=1 MotionBlur=1`, `[cellGame] title id from PARAM.SFO ('.../pcroot/PARAM.SFO'): 'BCUS98111'`. Janela visível em 0,18 s; 1º `[cellVdec] Open` + FFmpeg em 14,74 s; `saves\trophies` criado; **0** ocorrências de `spin2eb0` e de `CreateTask` no stderr (o stdout tem CreateTask pontual, ~4/s, sem loop). Capturas `PrintWindow` (1600×900): 25 s tela escura em transição (FPS 23,26, draws 6), 45 s logo da Santa Monica Studio (FPS 26,57, draws 6), 95 s / 105 s / 115 s tela de calibração in-engine com barras de cor R/G/B/cinza, setas e slider (FPS 1,31–1,32, draws 166–171). |
+| Cache de shaders: frio × quente (120 s cada) | **Frio** (`work\shadercache_pcA` removido antes): `[shader-disk-cache] (d3d12) enabled dir='work\shadercache_pcA' version=1`; contadores finais impressos `hits{vs=0 ps=8} misses{vs=23 ps=39} writes{vs=23 ps=39} rejects=0`; 62 arquivos `V_*/P_*.bin` (594.175 bytes); `[PERF]` 1º bloco 3D: `pso 0.13s 2% 2030 calls 7 MISS 1061KB hashed`, blocos seguintes `pso 0.00s 0 MISS`. **Quente** (cópia do cache de pcA para `work\shadercache_pcW`): `hits{vs=23 ps=32} misses{vs=0 ps=9} writes{vs=0 ps=9} rejects=0` (23 VS e 32 dos 39 PS de pcA vieram do disco; os 9 PS novos são da progressão da cena), 71 arquivos (671.109 bytes); 1º bloco 3D `pso 0.01s 0% 1390 calls 7 MISS` e 4,56 fps contra 3,19 fps no frio; depois os dois runs ficam em ~1,3 fps. `rejects=0` nos dois. |
+| Desempenho da cena 3D (medido, limitado) | `[PERF]` (intervalo de 20 quadros) na tela de calibração: frio `1.30–1.32 fps`, quente `1.26–1.31 fps`; `tex 0.02–0.05s (0%, ~25.000 chamadas/20 quadros)`, `render_frame 0.05–0.09s (0–1%)`, `prepass 0.04–0.08s (0–1%)`, `pso 0.00s 0 MISS`, **`guest 15.1–15.8s (99–100%)`**. Amostra do processo nesse trecho (`Get-Process` 5 s): **4,44 núcleos** de CPU, 60 threads, 794 MB de working set. O gargalo é o código do convidado (PPU/SPU recompilados e esperas), não o render D3D12; a v0.2.6 não reduz esse tempo. Fase de vídeo: `[PERF]` 24,6–28,3 fps, `guest 99%`, `render_frame 0.01 s`, `pso 0.00 s 0 MISS`; boot → 1º vídeo 14,7–14,9 s. |
+| Áudio (medido) | `[audio-rate]` a cada 5 s em 120 s: 189.4 / 187.6 / 187.4 / 187.6 blocks/s (tempo real 187.5), `dropped 0 frames/s`, `underruns 0`, `device buf 2880`, `holes 0+0`; durante a intro `silent 97.7% → 90.0–90.4%` com `holes 22..94+0` e depois volta a `silent 100.0%, holes 0+0`. `work\audio_pcA.f32`: 119,43 s (f32 estéreo 48 kHz, 45.862.912 bytes); som só de ~20–53 s (pico 0,3123; RMS 0,0144 em 27–53 s; L≠R; maior degrau entre amostras 0,2848), silêncio antes e depois (a tela de calibração não alimentou o port nos 120 s). Nenhuma mudança de código de áudio na v0.2.6. |
+| Harness legado (35 s) + patches desligados | `-Elf J:\...\PS3_GAME\USRDIR\EBOOT.ELF -Vfs "J:\JOGOS PC PORT\God of War III"` com `GOW3_PATCH_*=0`: `[boot] VFS root: J:/JOGOS PC PORT/God of War III`, `[boot] layout: PS3 legado (PS3_GAME/USRDIR)`, `[boot] patches: desativados (DoF=0 MLAA=0 MotionBlur=0)`, `[cellGame] title id from PARAM.SFO ('J:/.../PS3_GAME/PARAM.SFO'): 'BCUS98111'`, janela em 0,18 s, 1º `[cellVdec] Open`/FFmpeg em 14,68 s, cache `work\shadercache_legL` habilitado e captura em 25 s (FPS 8,00, draws 9). |
+| Guarda de versão dos patches (6 s) | Cópia do EBOOT em `Temp\opencode\v23\EBOOT_badpatch.elf` com as 3 palavras originais trocadas por `0x60000000` nos offsets de arquivo 0x1B14AC (`0x1C14AC`), 0x22137C (`0x23137C`) e 0x1B57E4 (`0x1C57E4`), rodada com `GOW3_PATCH_*=1`: `[boot] patches: EBOOT nao e a versao 1.03 esperada - patches desativados` e boot segue normal (`dispatching entry OPD 0x0050DDC8`). |
+| Launcher v0.2.6 | Recompilado sem erros nem warnings (12 fontes): `Gow3Launcher.exe` **15.697.408 bytes** (15.330 KB), SHA-256 `58ffd3b084a2d3114ef5f4ff6feeb3bdfcb068d22e9946ab8dde5a78d20763a7`; `--version` embutido mostra `0.2.6`. `--self-test` (relatório via `Start-Process` com caminho entre aspas): **124 passaram, 0 falharam** (novos: layout PC/legado, round-trip `patch_dof`/`patch_mlaa`/`patch_mb`, `ppu_hash`/`patches` no lift-state, AppState PC). UI executada com pasta sintética em layout PC (`data\EBOOT.ELF` + `saves\`): capturas `PrintWindow` de Início (chips `PC`/`data\ + saves\`, "EBOOT.ELF encontrado em data\", rodapé `GOW3-RECOMP 0.2.6`), Configurações ("Contém data\ ... e saves\ ...", caminho Saves `...\game\saves`) e Gráficos (cartão **APRIMORAMENTOS VISUAIS (PATCHES)** com 3 toggles, mini painel `Patches 3 ativos`); cliques `PostMessage` em (471,643)/(642,643)/(813,643) gravaram `patch_dof=1`, `patch_mlaa=1`, `patch_mb=1` no `launcher.ini`, e novo clique em (471,643) gravou `patch_dof=0`; o aviso de rodapé "Sem Motion Blur: LIGADO (vale na próxima vez ...)" apareceu. |
+| Limitação honesta (v0.2.6) | A tela 3D alcançada em ~95 s é a calibração inicial (sem input automatizado para avançar); a taxa de ~1,3 fps nessa cena é limitada pelo código do convidado (~4,4 núcleos ocupados) e **não** foi resolvida nesta versão. O cache de shaders elimina recompilação de DXBC no 1º bloco (pso 0,13 s → 0,01 s), não o gargalo de CPU. Não foram verificados gameplay, menus, saves, áudio de gameplay nem FPS acima do medido. O `launcher.ini` de teste foi uma pasta temporária; a validação do fluxo JOGAR com o runtime real continua a da v0.2.5 (não repetida aqui). |
+
 ### Validação do lift (v0.2.3, outro título)
 
 Execução real do `scripts\lift.ps1` com o `EBOOT_1.00_disc.elf` do PlayStation
@@ -121,11 +137,13 @@ HLE/RSX exigiria reimplementar essas camadas ou liftar PRX de firmware (não fei
 
 ## O que NÃO foi verificado (depende do dump de GOW3)
 
-> **Atualização v0.2.4:** com o dump local, os itens 1–5 desta lista foram
-> executados em parte (ver seção "v0.2.4" acima): lift real, build real, boot,
-> vídeo e cena 3D in-engine até a intro. Continuam **não verificados**: gameplay
-> além da intro, menus, áudio, save, desempenho/FPS real e uso de recursos. A
-> lista abaixo é o registro original da v0.2.3.
+> **Atualização v0.2.6:** com o dump local, os itens 1–5 e 8–9 foram executados
+> em parte (seções "v0.2.4" a "v0.2.6" acima): lift real (hash PPU 1.03, 3
+> patches), build real, boot, vídeo, tela de calibração 3D in-engine, cache de
+> shaders no backend real e áudio da intro medido. Continuam **não verificados**:
+> gameplay além da calibração, menus, save, áudio de gameplay e desempenho acima
+> de ~1,3 fps na cena 3D (limitado pelo código do convidado). A lista abaixo é o
+> registro original da v0.2.3.
 
 1. **Lift real do EBOOT.ELF de God of War III** — tempo, memória, número de
    funções/chunks, avisos do `ppu_lifter`/`ppu_loader`, quantidade de imagens
@@ -172,18 +190,19 @@ HLE/RSX exigiria reimplementar essas camadas ou liftar PRX de firmware (não fei
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
-# copie o dump: game\PS3_GAME\USRDIR\EBOOT.ELF (ou EBOOT.BIN + chaves)
+# copie o dump em layout PC: game\data\EBOOT.ELF + conteúdo do USRDIR (ou EBOOT.BIN + chaves)
+# (game\PS3_GAME\USRDIR\EBOOT.ELF legado continua aceito)
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
 powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 ```
 
-No launcher: **Alterar pasta…** → pasta com `PS3_GAME`; conferir na aba Início
-TITLE_ID/região e se não há avisos.
+No launcher: **Alterar pasta…** → pasta do jogo (a que contém `data\`); conferir
+na aba Início se o cartão mostra `PC` / `data\ + saves\` e se não há avisos.
 
 ### Fase 1 — Decriptação (só se o dump só tiver `EBOOT.BIN`)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\decrypt-eboot.ps1 -Keys "C:\seu\scetool_keys.txt" -EbootBin "D:\dump\PS3_GAME\USRDIR\EBOOT.BIN" -Out "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF"
+powershell -ExecutionPolicy Bypass -File scripts\decrypt-eboot.ps1 -Keys "C:\seu\scetool_keys.txt" -EbootBin "D:\dump\data\EBOOT.BIN" -Out "D:\dump\data\EBOOT.ELF"
 ```
 
 ou no launcher: **Mods / Dublagem → Chaves… → Decriptar…**.
@@ -193,13 +212,14 @@ ou no launcher: **Mods / Dublagem → Chaves… → Decriptar…**.
 Pelo launcher (**Mods / Dublagem → Liftar**) ou:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -Elf "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF" -Jobs 8
+powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -Elf "D:\dump\data\EBOOT.ELF" -Jobs 8
 ```
 
 - Acompanhe `work\logs\lift-loader.log` e `work\logs\lift-ppu.log`.
 - Se o `ppu_lifter` acusar funções problemáticas, `-FunctionsJson` aceita uma
   lista curada no formato `[{"start":"0x...","end":"0x...","toc":"0x...","opd":"0x..."}]`.
-- Ao final, `work\lift-state.ini` registra SHA-256 do ELF, chunks e imagens SPU.
+- Ao final, `work\lift-state.ini` registra SHA-256 do ELF, hash PPU, `patches`
+  (1 quando o EBOOT 1.03 saiu com a lista verificada), chunks e imagens SPU.
 
 ### Fase 3 — Build do runtime
 
@@ -214,7 +234,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -Jobs 4
 ### Fase 4 — Primeiro boot
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF"
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf "D:\dump\data\EBOOT.ELF"
 ```
 
 - Rode no console para ver o log ao vivo; pelo launcher o log fica em

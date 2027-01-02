@@ -1,3 +1,28 @@
+diff --git a/libs/network/sceNpTrophy.c b/libs/network/sceNpTrophy.c
+index 8c24ef2..7296690 100644
+--- a/libs/network/sceNpTrophy.c
++++ b/libs/network/sceNpTrophy.c
+@@ -46,12 +46,19 @@ static char s_storage_path[512] = "gamedata/trophies";
+ static int  s_storage_path_set = 0;
+ 
+ /* $PS3_GAMEDATA_ROOT (see cellSaveData.c) moves the default next to the saves;
+- * an explicit sceNpTrophySetStoragePath still wins. */
++ * $PS3_SAVES_ROOT points directly at the saves folder (PC layout), with the
++ * trophy files in <saves>/trophies/. An explicit sceNpTrophySetStoragePath
++ * still wins. */
+ static void trophy_adopt_gamedata_root(void)
+ {
+     static int s_done = 0;
+     if (s_done || s_storage_path_set) return;
+     s_done = 1;
++    const char* saves = getenv("PS3_SAVES_ROOT");
++    if (saves && *saves) {
++        snprintf(s_storage_path, sizeof(s_storage_path), "%s/trophies", saves);
++        return;
++    }
+     const char* env = getenv("PS3_GAMEDATA_ROOT");
+     if (env && *env)
+         snprintf(s_storage_path, sizeof(s_storage_path), "%s/trophies", env);
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
 index 1d3c727..2ac83a5 100644
 --- a/libs/spurs/cellSpurs.c
@@ -25,6 +50,31 @@ index 1d3c727..2ac83a5 100644
                  spu_lockline_lock();
                  ready = vm_read8(ea + wkl_ready_off(wid));
                  signal = vm_read16(ea + wkl_signal_off(wid));
+diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
+index 3416411..d34fede 100644
+--- a/libs/system/cellSaveData.c
++++ b/libs/system/cellSaveData.c
+@@ -56,12 +56,19 @@ static char s_save_root[1024] = "./gamedata/dev_hdd0/home/00000001/savedata";
+ 
+ /* $PS3_GAMEDATA_ROOT replaces the cwd-relative "./gamedata", so a port can keep
+  * the player's saves in one fixed place (e.g. ~/Library/Application Support/...)
+- * no matter which directory the game was launched from. */
++ * no matter which directory the game was launched from.
++ * $PS3_SAVES_ROOT points directly at the folder that holds one subfolder per
++ * save (PC layout: <root>/saves/<dirName>), with no dev_hdd0/home tree. */
+ static void adopt_gamedata_root(void)
+ {
+     static int s_done = 0;
+     if (s_done) return;
+     s_done = 1;
++    const char* saves = getenv("PS3_SAVES_ROOT");
++    if (saves && *saves) {
++        snprintf(s_save_root, sizeof(s_save_root), "%s", saves);
++        return;
++    }
+     const char* env = getenv("PS3_GAMEDATA_ROOT");
+     if (env && *env)
+         snprintf(s_save_root, sizeof(s_save_root), "%s/dev_hdd0/home/00000001/savedata", env);
 diff --git a/libs/video/cellVideoOut.c b/libs/video/cellVideoOut.c
 index f3274b3..d794b0e 100644
 --- a/libs/video/cellVideoOut.c
@@ -47,7 +97,7 @@ index f3274b3..d794b0e 100644
  {
      printf("[cellVideoOut] GetState(videoOut=%u, deviceIndex=%u)\n",
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 9023815..533fdb6 100644
+index 9023815..ce2d109 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -695,13 +695,21 @@ static HWND create_window(u32 width, u32 height, const char* title)
@@ -73,7 +123,247 @@ index 9023815..533fdb6 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -5291,6 +5299,23 @@ static void render_frame(void)
+@@ -1760,6 +1768,192 @@ static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx)
+            (unsigned long long)s_d3d.frame_count, dir, ndraws);
+ }
+ 
++/* ---------------------------------------------------------------------------
++ * Persistent shader disk cache for the guest VS/PS programs compiled by this
++ * backend (compile_vp, vp_get_vs, vp_get_fp_pso).
++ *
++ * D3DCompile of a guest program is the expensive part of a PSO miss; the
++ * D3D12 pipeline itself is cheap to recreate from cached DXBC. The compiled
++ * blobs are written under RSX_SHADER_CACHE_DIR (the launcher points it at
++ * work\shadercache via GOW3_SHADER_CACHE_DIR) as V_/P_ blobs, the same naming
++ * the launcher's cache scanner already counts. The key is a 64-bit hash of
++ * the exact HLSL source and target profile; the source text is stored in the
++ * file and compared on load, so a hash collision can never return the wrong
++ * bytecode. RSX_NO_SHADER_DISK_CACHE disables the cache.
++ * -----------------------------------------------------------------------*/
++#define G3D_SC_MAGIC    0x43534733u   /* "3GSC" */
++#define G3D_SC_VERSION  1u
++#define G3D_SC_MAX_BLOB (4u * 1024u * 1024u)
++#define G3D_SC_MAX_SRC  (512u * 1024u)
++
++typedef struct {
++    u32 magic, version, stage, source_length, blob_length, reserved;
++    u64 source_hash;
++} G3DShaderCacheHeader;
++
++static struct {
++    int  state;                    /* -1 unknown, 0 off, 1 on */
++    char dir[MAX_PATH];
++    u64  hits[2], misses[2], writes[2], rejects;
++} s_g3d_sc = { -1 };
++
++static u64 g3d_hash_bytes(const void* data, u32 n, u64 h)
++{
++    const u8* p = (const u8*)data;
++    for (u32 i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
++    return h;
++}
++
++static void g3d_sc_progress(u64 value)
++{
++    if (value > 4u && (value & (value - 1u)) != 0u) return;
++    fprintf(stderr,
++            "[shader-disk-cache] (d3d12) hits{vs=%llu ps=%llu} "
++            "misses{vs=%llu ps=%llu} writes{vs=%llu ps=%llu} rejects=%llu\n",
++            (unsigned long long)s_g3d_sc.hits[0], (unsigned long long)s_g3d_sc.hits[1],
++            (unsigned long long)s_g3d_sc.misses[0], (unsigned long long)s_g3d_sc.misses[1],
++            (unsigned long long)s_g3d_sc.writes[0], (unsigned long long)s_g3d_sc.writes[1],
++            (unsigned long long)s_g3d_sc.rejects);
++}
++
++static int g3d_sc_prepare(void)
++{
++    if (s_g3d_sc.state >= 0) return s_g3d_sc.state;
++    s_g3d_sc.state = 0;
++    if (getenv("RSX_NO_SHADER_DISK_CACHE")) {
++        fprintf(stderr, "[shader-disk-cache] (d3d12) disabled\n");
++        return 0;
++    }
++    const char* override_dir = getenv("RSX_SHADER_CACHE_DIR");
++    if (override_dir && override_dir[0]) {
++        if (snprintf(s_g3d_sc.dir, sizeof s_g3d_sc.dir, "%s", override_dir) <= 0)
++            return 0;
++    } else {
++        CreateDirectoryA("scratch", NULL);
++        snprintf(s_g3d_sc.dir, sizeof s_g3d_sc.dir,
++                 "scratch\\shader_cache_d3d12_v%u", G3D_SC_VERSION);
++    }
++    if (!CreateDirectoryA(s_g3d_sc.dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
++        fprintf(stderr, "[shader-disk-cache] (d3d12) cannot create '%s' error=%lu\n",
++                s_g3d_sc.dir, (unsigned long)GetLastError());
++        return 0;
++    }
++    const DWORD attr = GetFileAttributesA(s_g3d_sc.dir);
++    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
++        return 0;
++    s_g3d_sc.state = 1;
++    fprintf(stderr, "[shader-disk-cache] (d3d12) enabled dir='%s' version=%u\n",
++            s_g3d_sc.dir, G3D_SC_VERSION);
++    return 1;
++}
++
++static int g3d_sc_path(char path[MAX_PATH], u32 stage, u64 hash, u32 slen)
++{
++    if (!g3d_sc_prepare()) return 0;
++    const int n = snprintf(path, MAX_PATH, "%s\\%c_%016llX_%08X.bin",
++                           s_g3d_sc.dir, (char)stage, (unsigned long long)hash, slen);
++    return n > 0 && n < MAX_PATH;
++}
++
++static ID3DBlob* g3d_sc_load(u32 stage, const char* source, u32 slen, u64 hash)
++{
++    char path[MAX_PATH];
++    const u32 si = stage == 'V' ? 0u : 1u;
++    if (!g3d_sc_path(path, stage, hash, slen)) return NULL;
++    FILE* f = fopen(path, "rb");
++    if (!f) {
++        const u64 v = ++s_g3d_sc.misses[si];
++        g3d_sc_progress(v);
++        return NULL;
++    }
++    G3DShaderCacheHeader h;
++    memset(&h, 0, sizeof h);
++    int ok = fread(&h, sizeof h, 1, f) == 1 && h.magic == G3D_SC_MAGIC &&
++             h.version == G3D_SC_VERSION && h.stage == stage &&
++             h.source_hash == hash && h.source_length == slen &&
++             slen <= G3D_SC_MAX_SRC && h.blob_length > 0 &&
++             h.blob_length <= G3D_SC_MAX_BLOB;
++    char* stored = NULL;
++    ID3DBlob* blob = NULL;
++    if (ok) {
++        stored = (char*)malloc(slen ? slen : 1u);
++        ok = stored != NULL && fread(stored, 1, slen, f) == slen &&
++             memcmp(stored, source, slen) == 0;
++    }
++    if (ok)
++        ok = SUCCEEDED(D3DCreateBlob(h.blob_length, &blob)) && blob &&
++             fread(blob->lpVtbl->GetBufferPointer(blob), 1, h.blob_length, f) == h.blob_length;
++    free(stored);
++    fclose(f);
++    if (!ok) {
++        if (blob) blob->lpVtbl->Release(blob);
++        DeleteFileA(path);
++        s_g3d_sc.rejects++;
++        const u64 v = ++s_g3d_sc.misses[si];
++        g3d_sc_progress(v);
++        return NULL;
++    }
++    const u64 v = ++s_g3d_sc.hits[si];
++    g3d_sc_progress(v);
++    return blob;
++}
++
++static void g3d_sc_store(u32 stage, const char* source, u32 slen, u64 hash, ID3DBlob* blob)
++{
++    if (!blob || slen > G3D_SC_MAX_SRC) return;
++    const size_t blen = blob->lpVtbl->GetBufferSize(blob);
++    if (!blen || blen > G3D_SC_MAX_BLOB) return;
++    char path[MAX_PATH], tmp[MAX_PATH];
++    if (!g3d_sc_path(path, stage, hash, slen)) return;
++    snprintf(tmp, sizeof tmp, "%s.tmp.%lu", path, (unsigned long)GetCurrentProcessId());
++    G3DShaderCacheHeader h;
++    memset(&h, 0, sizeof h);
++    h.magic = G3D_SC_MAGIC;
++    h.version = G3D_SC_VERSION;
++    h.stage = stage;
++    h.source_length = slen;
++    h.blob_length = (u32)blen;
++    h.source_hash = hash;
++    FILE* f = fopen(tmp, "wb");
++    if (!f) return;
++    const int wrote = fwrite(&h, sizeof h, 1, f) == 1 &&
++                      fwrite(source, 1, slen, f) == slen &&
++                      fwrite(blob->lpVtbl->GetBufferPointer(blob), 1, blen, f) == blen &&
++                      fflush(f) == 0;
++    fclose(f);
++    if (!wrote || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
++        DeleteFileA(tmp);
++        return;
++    }
++    const u32 si = stage == 'V' ? 0u : 1u;
++    const u64 v = ++s_g3d_sc.writes[si];
++    g3d_sc_progress(v);
++}
++
++/* D3DCompile with the persistent disk cache in front of it. On failure the
++ * compiler's error blob is handed back through err (caller releases it). */
++static ID3DBlob* g3d_compile_guest(u32 stage, const char* source, u32 slen,
++                                   LPCSTR entry, LPCSTR target, ID3DBlob** err)
++{
++    if (err) *err = NULL;
++    u64 h = 1469598103934665603ull;
++    h = g3d_hash_bytes(source, slen, h);
++    h = g3d_hash_bytes(target, (u32)strlen(target), h);
++    h = g3d_hash_bytes(&stage, 4, h);
++    ID3DBlob* blob = g3d_sc_load(stage, source, slen, h);
++    if (blob) return blob;
++    ID3DBlob* e = NULL;
++    HRESULT hr = D3DCompile(source, slen, "guest", NULL, NULL, entry, target, 0, 0, &blob, &e);
++    if (SUCCEEDED(hr) && blob) {
++        g3d_sc_store(stage, source, slen, h, blob);
++        if (e) e->lpVtbl->Release(e);
++        return blob;
++    }
++    if (blob) { blob->lpVtbl->Release(blob); blob = NULL; }
++    if (err) *err = e; else if (e) e->lpVtbl->Release(e);
++    return NULL;
++}
++
+ /* Decompile the captured RSX vertex program to HLSL and build the VP PSO
+  * (decompiled VS + atlas alpha-test PS). One-shot per program. */
+ static void compile_vp(void)
+@@ -1800,9 +1994,9 @@ static void compile_vp(void)
+         "  if (cov <= 0.5) discard; return float4(i.col0.rgb, 1); }\n";
+ 
+     ID3DBlob *vb=NULL,*pb=NULL,*e=NULL;
+-    HRESULT hr = D3DCompile(hlsl, strlen(hlsl), "vp", NULL, NULL, "main", "vs_5_0", 0, 0, &vb, &e);
+-    if (FAILED(hr)) { printf("[VP] VS compile FAIL: %s\n", e?(const char*)e->lpVtbl->GetBufferPointer(e):"?"); if(e)e->lpVtbl->Release(e); s_d3d.vp_compiled_bytes=st->vp_ucode_bytes; return; }
+-    hr = D3DCompile(ps, sizeof(ps)-1, "vpps", NULL, NULL, "main", "ps_5_0", 0, 0, &pb, &e);
++    vb = g3d_compile_guest('V', hlsl, (u32)strlen(hlsl), "main", "vs_5_0", &e);
++    if (!vb) { printf("[VP] VS compile FAIL: %s\n", e?(const char*)e->lpVtbl->GetBufferPointer(e):"?"); if(e)e->lpVtbl->Release(e); s_d3d.vp_compiled_bytes=st->vp_ucode_bytes; return; }
++    HRESULT hr = D3DCompile(ps, sizeof(ps)-1, "vpps", NULL, NULL, "main", "ps_5_0", 0, 0, &pb, &e);
+     if (FAILED(hr)) { printf("[VP] PS compile FAIL: %s\n", e?(const char*)e->lpVtbl->GetBufferPointer(e):"?"); if(e)e->lpVtbl->Release(e); if(vb)vb->lpVtbl->Release(vb); s_d3d.vp_compiled_bytes=st->vp_ucode_bytes; return; }
+ 
+     /* The decompiled VS declares inputs a0:ATTR0 .. a15:ATTR15 and the HLSL
+@@ -2005,11 +2199,8 @@ static int vp_get_vs(const rsx_state* st)
+             at += n;
+         }
+     }
+-    ID3DBlob* vb = NULL; ID3DBlob* e = NULL;
+-    HRESULT hr = D3DCompile(hlsl, strlen(hlsl), "guest_vp2", NULL, NULL,
+-                            "main", "vs_5_0", 0, 0, &vb, &e);
+-    if (e) e->lpVtbl->Release(e);
+-    if (FAILED(hr) || !vb) {
++    ID3DBlob* vb = g3d_compile_guest('V', hlsl, (u32)strlen(hlsl), "main", "vs_5_0", NULL);
++    if (!vb) {
+         static int _e=0; if (PS3_LOG_FIRST(_e, 4)) printf("[VP] per-draw VS compile FAIL (hash=0x%08X)\n", hash);
+         return -1;
+     }
+@@ -2648,9 +2839,8 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
+         if (rp) memcpy(rp, "return float4(1,0,1,1)", 23);
+     }
+     ID3DBlob* pb = NULL; ID3DBlob* e = NULL;
+-    HRESULT hr = D3DCompile(hlsl, strlen(hlsl), "guest_fp", NULL, NULL,
+-                            "main", "ps_5_0", 0, 0, &pb, &e);
+-    if (FAILED(hr) || !pb) {
++    pb = g3d_compile_guest('P', hlsl, (u32)strlen(hlsl), "main", "ps_5_0", &e);
++    if (!pb) {
+         static int _e2=0; if (PS3_LOG_FIRST(_e2, 16))
+             printf("[FP] PS compile FAIL (fp=0x%08X): %s\n", fp_addr,
+                    e ? (const char*)e->lpVtbl->GetBufferPointer(e) : "?");
+@@ -2658,6 +2848,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
+         return NULL;
+     }
+     if (e) e->lpVtbl->Release(e);
++    HRESULT hr;
+ 
+     D3D12_INPUT_ELEMENT_DESC il[16];
+     for (int _i = 0; _i < 16; _i++) {
+@@ -5291,6 +5482,23 @@ static void render_frame(void)
              D3D12_CPU_DESCRIPTOR_HANDLE cur_dsv = dsv_handle;
              double _rec0 = perf_on() ? perf_now() : 0.0;
              int seen_small_vp = 0, captured = 0;
@@ -97,7 +387,7 @@ index 9023815..533fdb6 100644
              for (u32 d = 0; d < s_d3d.draw_count && d < MAX_DRAWS; d++) {
                  const D3D12DrawRecord* dr = &s_d3d.draws[d];
                  if (!dr->is_vp) continue;
-@@ -5486,8 +5511,8 @@ static void render_frame(void)
+@@ -5486,8 +5694,8 @@ static void render_frame(void)
                  /* Per-draw viewport: the guest rect when sane, else the
                   * full target. Scissor tracks the same rect. */
                  {
@@ -108,7 +398,7 @@ index 9023815..533fdb6 100644
                      if (cur_nc && cur_z >= 0) {
                          tw = (float)s_d3d.off_ds[cur_z].w;
                          th = (float)s_d3d.off_ds[cur_z].h;
-@@ -5501,9 +5526,15 @@ static void render_frame(void)
+@@ -5501,9 +5709,15 @@ static void render_frame(void)
                          dvp.Width    = (float)dr->vp_w;
                          dvp.Height   = (float)dr->vp_h;
                      }
@@ -217,3 +507,103 @@ index d884d0e..a801510 100644
  /* Set or clear a task's bit in the guest `signalled` bitset from a host thread.
   *
   * SPU tasks update this same line with GETLLAR/PUTLLC (a task signalling
+diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
+index a5cdd43..e9a301b 100644
+--- a/runtime/syscalls/sys_fs.c
++++ b/runtime/syscalls/sys_fs.c
+@@ -154,7 +154,69 @@ static void fs_normalize_sep(char* p) {
+  * COFF each one emits its own fallback. */
+ extern __attribute__((weak)) const char* cellGame_get_hdd_title_id(void);
+ 
+-void ps3_vfs_ps3game_fallback(char* path, size_t cap)
++/* Case-insensitive substring search (portable). */
++static const char* ps3_vfs_find_ci(const char* hay, const char* needle)
++{
++    size_t nl = strlen(needle);
++    if (!nl) return hay;
++    for (; *hay; hay++) {
++        size_t i = 0;
++        while (i < nl && hay[i]) {
++            char a = hay[i], b = needle[i];
++            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
++            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
++            if (a != b) break;
++            i++;
++        }
++        if (i == nl) return hay;
++    }
++    return NULL;
++}
++
++/* PC layout: the game folder holds data\ (what used to be PS3_GAME\USRDIR)
++ * and saves\ instead of the PS3 disc tree. Additive and last-resort: only
++ * consulted when the legacy path does not exist, so PS3_GAME dumps keep
++ * resolving exactly as before. A guest path for /dev_bdvd/PS3_GAME/USRDIR/X
++ * lands here as <root>/USRDIR/X (sys_fs) or <root>/PS3_GAME/USRDIR/X
++ * (ppu_fs/cellFs); both are remapped to <root>/data/X. */
++static int ps3_vfs_pc_data_map(const char* orig, char* path, size_t cap)
++{
++    static const char* const kPre[] = {
++        "/PS3_GAME/USRDIR/", "\\PS3_GAME\\USRDIR\\",
++        "/PS3_GAME/",        "\\PS3_GAME\\",
++        "/USRDIR/",          "\\USRDIR\\"
++    };
++    static const char* const kTail[] = {
++        "/PS3_GAME/USRDIR", "\\PS3_GAME\\USRDIR",
++        "/PS3_GAME",        "\\PS3_GAME",
++        "/USRDIR",          "\\USRDIR"
++    };
++    char alt[1024];
++    struct stat st;
++    size_t i;
++    for (i = 0; i < sizeof(kPre) / sizeof(kPre[0]); i++) {
++        const char* p = ps3_vfs_find_ci(orig, kPre[i]);
++        if (!p) continue;
++        int n = snprintf(alt, sizeof alt, "%.*s/data/%s",
++                         (int)(p - orig), orig, p + strlen(kPre[i]));
++        if (n <= 0 || (size_t)n >= sizeof alt) continue;
++        fs_normalize_sep(alt);
++        if (stat(alt, &st) == 0) { snprintf(path, cap, "%s", alt); return 1; }
++    }
++    const size_t ol = strlen(orig);
++    for (i = 0; i < sizeof(kTail) / sizeof(kTail[0]); i++) {
++        size_t tl = strlen(kTail[i]);
++        if (ol < tl) continue;
++        if (ps3_vfs_find_ci(orig + ol - tl, kTail[i]) != orig + ol - tl) continue;
++        int n = snprintf(alt, sizeof alt, "%.*s/data", (int)(ol - tl), orig);
++        if (n <= 0 || (size_t)n >= sizeof alt) continue;
++        fs_normalize_sep(alt);
++        if (stat(alt, &st) == 0) { snprintf(path, cap, "%s", alt); return 1; }
++    }
++    return 0;
++}
++
++static void ps3_vfs_ps3game_fallback_legacy(char* path, size_t cap)
+ {
+     struct stat st;
+     if (!path || !*path || stat(path, &st) == 0)
+@@ -210,6 +272,24 @@ void ps3_vfs_ps3game_fallback(char* path, size_t cap)
+     snprintf(path, cap, "%s", alt);
+ }
+ 
++void ps3_vfs_ps3game_fallback(char* path, size_t cap)
++{
++    struct stat st;
++    if (!path || !*path || stat(path, &st) == 0)
++        return;
++    char orig[1024];
++    const size_t ol = strlen(path);
++    if (ol >= sizeof orig) {
++        ps3_vfs_ps3game_fallback_legacy(path, cap);
++        return;
++    }
++    memcpy(orig, path, ol + 1);
++    ps3_vfs_ps3game_fallback_legacy(path, cap);
++    if (stat(path, &st) == 0)
++        return;
++    ps3_vfs_pc_data_map(orig, path, cap);
++}
++
+ void sys_fs_translate_path(const char* ps3_path, char* host_path, int host_path_size)
+ {
+     /* /dev/null / dev/null device mapping */

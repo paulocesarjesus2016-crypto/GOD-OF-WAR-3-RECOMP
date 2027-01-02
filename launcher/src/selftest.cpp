@@ -310,6 +310,14 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         Settings l2 = (SaveSettings(ini, s) ? LoadSettings(ini, L"C:\\fallback") : Settings{});
         R.Check(l2.shader_cache == 0 && l2.shader_opt_seconds == 120 && l2.fps == 144,
                 L"Settings round-trip shader_cache=0, shader_opt_seconds=120, fps=144");
+        R.Check(def.patch_dof == 0 && def.patch_mlaa == 0 && def.patch_mb == 0,
+                L"Settings default: patches visuais desligados");
+        s.patch_dof = 1;
+        s.patch_mlaa = 1;
+        s.patch_mb = 1;
+        Settings l3 = (SaveSettings(ini, s) ? LoadSettings(ini, L"C:\\fallback") : Settings{});
+        R.Check(l3.patch_dof == 1 && l3.patch_mlaa == 1 && l3.patch_mb == 1,
+                L"Settings round-trip patch_dof/mlaa/mb=1");
 
         std::wstring badIni = util::Join(temp, L"cfg\\bad.ini");
         WriteAscii(badIni, "fps=500\r\nshader_opt_seconds=2\r\nshader_cache=0\r\n");
@@ -349,7 +357,7 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         GameLocation loc;
         R.Check(!LocateGame(selfRoot, loc) && !loc.ok, L"LocateGame: EBOOT.BIN SELF nao e usado como ELF");
         R.Check(loc.needs_decrypt, L"LocateGame: SELF marca needs_decrypt");
-        R.Check(Contains(loc.problem, L"SELF"), L"LocateGame: mensagem explica SELF", loc.problem);
+        R.Check(Contains(loc.problem, L"protegido"), L"LocateGame: mensagem explica arquivo protegido", loc.problem);
         R.Check(!loc.bin_path.empty() && loc.elf_path.empty(), L"LocateGame: bin_path preenchido, elf_path vazio");
         R.Check(util::EqualsNoCase(loc.vfs_root, selfRoot) && loc.title_id == L"BCES00533", L"LocateGame: layout/SFO derivados do BIN");
     }
@@ -384,8 +392,40 @@ int RunLauncherSelfTest(const std::wstring& report_path)
     WriteBytes(util::Join(noSfoRoot, L"USRDIR\\EBOOT.ELF"), Ps3ElfHeader());
     {
         GameLocation loc;
-        R.Check(LocateGame(noSfoRoot, loc) && loc.ok && !loc.standard_layout, L"LocateGame: layout sem PS3_GAME ainda localiza o ELF");
-        R.Check(Contains(loc.warning, L"PARAM.SFO") && Contains(loc.warning, L"PS3_GAME"), L"LocateGame: avisos de PARAM.SFO ausente e layout", loc.warning);
+        R.Check(LocateGame(noSfoRoot, loc) && loc.ok && !loc.standard_layout && !loc.pc_layout, L"LocateGame: layout legado ainda localiza o ELF");
+        R.Check(Contains(loc.warning, L"identificação") && Contains(loc.warning, L"data\\"), L"LocateGame: avisos de metadados ausentes e layout alternativo", loc.warning);
+    }
+
+    // PC layout: <root>/data/EBOOT.ELF + <root>/saves
+    std::wstring pcRoot = util::Join(temp, L"pc");
+    std::wstring pcData = util::Join(pcRoot, L"data");
+    std::wstring pcElf = util::Join(pcData, L"EBOOT.ELF");
+    WriteBytes(pcElf, Ps3ElfHeader());
+    WriteBytes(util::Join(pcData, L"PARAM.SFO"), GotSfo("BCUS98111"));
+    {
+        GameLocation loc;
+        R.Check(LocateGame(pcRoot, loc) && loc.ok, L"LocateGame: layout PC (data\\EBOOT.ELF)", loc.problem);
+        R.Check(loc.pc_layout, L"LocateGame: layout PC marcado");
+        R.Check(util::EqualsNoCase(loc.elf_path, pcElf), L"LocateGame PC: elf_path em data", loc.elf_path);
+        R.Check(util::EqualsNoCase(loc.vfs_root, pcRoot), L"LocateGame PC: vfs_root == pasta que contem data", loc.vfs_root);
+        R.Check(util::EqualsNoCase(loc.data_dir, pcData), L"LocateGame PC: data_dir", loc.data_dir);
+        R.Check(util::EqualsNoCase(loc.saves_dir, util::Join(pcRoot, L"saves")), L"LocateGame PC: saves_dir", loc.saves_dir);
+        R.Check(loc.sfo.valid && loc.known_title && loc.sfo.title_id == L"BCUS98111", L"LocateGame PC: PARAM.SFO lido (BCUS98111)");
+        R.Check(loc.warning.empty(), L"LocateGame PC: sem avisos", loc.warning);
+
+        GameLocation l2, l3;
+        R.Check(LocateGame(pcData, l2) && l2.ok && l2.pc_layout && util::EqualsNoCase(l2.vfs_root, pcRoot),
+                L"LocateGame PC: selecionando a pasta data", l2.problem);
+        R.Check(LocateGame(pcElf, l3) && l3.ok && l3.pc_layout && util::EqualsNoCase(l3.vfs_root, pcRoot),
+                L"LocateGame PC: selecionando data\\EBOOT.ELF", l3.problem);
+    }
+    std::wstring pcNoSfoRoot = util::Join(temp, L"pcnosfo");
+    WriteBytes(util::Join(pcNoSfoRoot, L"data\\EBOOT.ELF"), Ps3ElfHeader());
+    {
+        GameLocation loc;
+        R.Check(LocateGame(pcNoSfoRoot, loc) && loc.ok && loc.pc_layout && loc.sfo_path.empty(),
+                L"LocateGame PC: sem PARAM.SFO ainda localiza", loc.problem);
+        R.Check(loc.warning.empty() && loc.title == L"God of War III", L"LocateGame PC: sem aviso e titulo padrao", loc.warning);
     }
     {
         GameLocation loc;
@@ -400,12 +440,14 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         WriteAscii(util::Join(proj, L"work\\recomp\\ppu_recomp.h"), "// header\n");
         WriteAscii(util::Join(proj, L"work\\recomp\\ppu_recomp_000_p00.cpp"), "// chunk\n");
         WriteAscii(util::Join(proj, L"work\\lift-state.ini"),
-                   "version=1\nelf=game/PS3_GAME/USRDIR/EBOOT.ELF\nelf_sha256=" + util::WideToUtf8(stdSha) +
-                   "\nppu_chunks=1\nspu_images=0\nfinished_utc=2026-12-31T12:00:00Z\nelapsed_seconds=42\n");
+                   "version=1\nelf=game/PC/data/EBOOT.ELF\nelf_sha256=" + util::WideToUtf8(stdSha) +
+                   "\nppu_hash=19724fde16a5b111b7b4d2a065f5dccaf8e01962\npatches=1\nppu_chunks=1\nspu_images=0\nfinished_utc=2026-12-31T12:00:00Z\nelapsed_seconds=42\n");
 
         RuntimeStatus st = QueryRuntimeStatus(proj, stdSha);
         R.Check(st.runtime_exe && st.lift_header && st.ppu_sources == 1, L"QueryRuntimeStatus: exe, header e 1 fonte PPU");
         R.Check(st.lift.present && st.lift.ppu_chunks == 1 && st.lift.elapsed_seconds == 42, L"QueryRuntimeStatus: lift-state.ini lido");
+        R.Check(st.lift.patches == 1 && st.lift.ppu_hash == L"19724fde16a5b111b7b4d2a065f5dccaf8e01962",
+                L"QueryRuntimeStatus: ppu_hash/patches do lift-state.ini lidos");
         R.Check(st.lift_matches, L"QueryRuntimeStatus: hash do lift confere");
         R.Check(!QueryRuntimeStatus(proj, L"0000").lift_matches, L"QueryRuntimeStatus: hash diferente nao confere");
 
@@ -422,6 +464,12 @@ int RunLauncherSelfTest(const std::wstring& report_path)
         app.Refresh();
         std::wstring why;
         R.Check(app.loc.ok && app.CanPlay(&why), L"AppState: pronto para jogar com jogo + lift + runtime", why);
+
+        app.settings.game_dir = pcRoot;
+        app.Refresh();
+        R.Check(app.loc.ok && app.loc.pc_layout && app.CanPlay(&why), L"AppState: layout PC jogavel", why);
+        app.settings.game_dir = stdRoot;
+        app.Refresh();
 
         app.SetFps(144);
         R.Check(app.settings.fps == 144 && LoadSettings(app.ini_path, proj).fps == 144, L"AppState: SetFps grava fps=144");

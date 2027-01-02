@@ -11,7 +11,7 @@ HeadKind ClassifyHeader(const uint8_t* h, size_t n, std::wstring& why)
 {
     why.clear();
     if (n >= 4 && h[0] == 'S' && h[1] == 'C' && h[2] == 'E' && h[3] == 0) {
-        why = L"é um SELF criptografado (assinatura SCE), não um ELF";
+        why = L"o arquivo está protegido (assinatura SCE), não é um ELF legível";
         return HeadKind::Self;
     }
     if (n < 64 || !(h[0] == 0x7F && h[1] == 'E' && h[2] == 'L' && h[3] == 'F')) {
@@ -25,9 +25,9 @@ HeadKind ClassifyHeader(const uint8_t* h, size_t n, std::wstring& why)
         return HeadKind::Ps3Ppu;   // ELF64, big-endian, EM_PPC64 (PS3 PPU)
     }
     if (cls == 2 && data == 1 && machine == 0x3E) {
-        why = L"ELF x86-64 (PS4) — provavelmente o remaster God of War III Remastered, não a versão de PS3";
+        why = L"ELF x86-64 (PS4) — provavelmente o remaster God of War III Remastered, não a versão original";
     } else {
-        why = util::Format(L"ELF não é do PPU do PS3 (classe=%u, dados=%s, máquina=0x%X)",
+        why = util::Format(L"ELF não é compatível com o jogo (classe=%u, dados=%s, máquina=0x%X)",
                            (unsigned)cls, data == 2 ? L"big-endian" : (data == 1 ? L"little-endian" : L"?"),
                            (unsigned)machine);
     }
@@ -50,6 +50,7 @@ int CandidateScore(const std::wstring& p)
 {
     int score = 0;
     std::wstring dir = util::Parent(p);
+    if (util::EqualsNoCase(util::FileName(dir), L"data")) return 0;   // PC layout
     bool usrdir = util::EqualsNoCase(util::FileName(dir), L"USRDIR");
     if (!usrdir) score += 2;
     std::wstring content = usrdir ? util::Parent(dir) : dir;
@@ -116,10 +117,44 @@ void AppendWarning(std::wstring& warn, const std::wstring& msg)
     warn += msg;
 }
 
-// Fills layout + PARAM.SFO fields from the chosen executable path.
+// Fills layout + metadata fields from the chosen executable path.
 void FillLayoutAndSfo(const std::wstring& chosenPath, GameLocation& out)
 {
     std::wstring exeDir = util::Parent(chosenPath);
+    bool isData = util::EqualsNoCase(util::FileName(exeDir), L"data");
+
+    // PC layout: <root>\data\EBOOT.ELF (+ .PSARC/CINEMATICS/SOUNDS) and
+    // <root>\saves\. Metadata file is optional (data\PARAM.SFO or root\PARAM.SFO).
+    if (isData) {
+        out.pc_layout = true;
+        out.usrdir = exeDir;
+        out.data_dir = exeDir;
+        out.vfs_root = util::Parent(exeDir);
+        out.saves_dir = util::Join(out.vfs_root, L"saves");
+        out.ps3_game_dir.clear();
+        out.standard_layout = false;
+        const std::wstring sfoCandidates[] = {
+            util::Join(exeDir, L"PARAM.SFO"),
+            util::Join(out.vfs_root, L"PARAM.SFO"),
+        };
+        for (const auto& c : sfoCandidates) {
+            if (util::FileExists(c)) { out.sfo_path = c; break; }
+        }
+        if (!out.sfo_path.empty()) {
+            SfoInfo info;
+            LoadSfo(out.sfo_path, info);   // fills info.error when invalid
+            out.sfo = info;
+        }
+        out.title = (out.sfo.valid && !out.sfo.title.empty()) ? out.sfo.title : L"God of War III";
+        out.title_id = out.sfo.valid ? out.sfo.title_id : L"";
+        out.known_title = out.sfo.valid && IsKnownGotTitleId(out.title_id, &out.region);
+        if (!out.sfo_path.empty() && !out.sfo.valid) {
+            AppendWarning(out.warning, L"Arquivo de identificação do jogo inválido (" + util::Utf8ToWide(out.sfo.error) +
+                                       L") — usando os padrões do port.");
+        }
+        return;
+    }
+
     bool isUsrdir = util::EqualsNoCase(util::FileName(exeDir), L"USRDIR");
     std::wstring contentDir = isUsrdir ? util::Parent(exeDir) : exeDir;
 
@@ -152,16 +187,14 @@ void FillLayoutAndSfo(const std::wstring& chosenPath, GameLocation& out)
     out.known_title = out.sfo.valid && IsKnownGotTitleId(out.title_id, &out.region);
 
     if (!out.standard_layout) {
-        AppendWarning(out.warning, L"Layout fora do padrão (sem pasta PS3_GAME): use <pasta>\\PS3_GAME\\USRDIR\\EBOOT.ELF para o VFS achar os arquivos do disco.");
+        AppendWarning(out.warning, L"Layout alternativo detectado (sem a pasta data\\): o padrão PC é <pasta>\\data\\EBOOT.ELF + <pasta>\\saves\\; o runtime também aceita este layout.");
     }
     if (out.sfo_path.empty()) {
-        AppendWarning(out.warning, L"PARAM.SFO não encontrado — TITLE_ID não confirmado.");
+        AppendWarning(out.warning, L"Arquivo de identificação do jogo ausente — usando os padrões do port.");
     } else if (!out.sfo.valid) {
-        AppendWarning(out.warning, L"PARAM.SFO inválido (" + util::Utf8ToWide(out.sfo.error) + L") — TITLE_ID não confirmado.");
-    } else if (out.title_id.empty()) {
-        AppendWarning(out.warning, L"PARAM.SFO sem TITLE_ID.");
-    } else if (!out.known_title) {
-        AppendWarning(out.warning, util::Format(L"TITLE_ID %s não está entre os IDs conhecidos de God of War III (BCUS98231 / BCES00533). Confira se o dump é do jogo certo; o port foi feito para essas versões.", out.title_id.c_str()));
+        AppendWarning(out.warning, L"Arquivo de identificação do jogo inválido (" + util::Utf8ToWide(out.sfo.error) + L") — usando os padrões do port.");
+    } else if (!out.title_id.empty() && !out.known_title) {
+        AppendWarning(out.warning, util::Format(L"Versão do jogo não reconhecida (%s) — confira se os arquivos são de God of War III.", out.title_id.c_str()));
     }
 }
 
@@ -204,7 +237,7 @@ bool LocateGame(const std::wstring& input, GameLocation& out)
         } else if (low == L"param.sfo" || low == L"ps3_disc.sfb") {
             // base = parent folder, discovery below
         } else {
-            out.problem = util::Format(L"Arquivo não reconhecido: %s (esperado EBOOT.ELF, EBOOT.BIN, PARAM.SFO ou *.elf)", full.c_str());
+            out.problem = util::Format(L"Arquivo não reconhecido: %s (esperado EBOOT.ELF, EBOOT.BIN, arquivo de metadados ou *.elf)", full.c_str());
             return false;
         }
         baseDir = util::Parent(full);
@@ -232,7 +265,7 @@ bool LocateGame(const std::wstring& input, GameLocation& out)
         if (k == HeadKind::Ps3Ppu) {
             chosenElf = explicitElf;
         } else {
-            out.problem = util::Format(L"O ELF escolhido não serve para o PS3: %s", why.c_str());
+            out.problem = util::Format(L"O ELF escolhido não serve para o jogo: %s", why.c_str());
             out.elf_path = explicitElf;
             return false;
         }
@@ -285,7 +318,7 @@ bool LocateGame(const std::wstring& input, GameLocation& out)
         out.ok = false;
         out.needs_decrypt = true;
         out.bin_path = chosenBinSelf;
-        out.problem = L"EBOOT.BIN criptografado (SELF). Decripte com o arquivo de chaves (Mods / Dublagem) ou copie o EBOOT.ELF extraído pelo RPCS3 para a pasta USRDIR.";
+        out.problem = L"EBOOT.BIN protegido. Use a decriptação com o seu arquivo de chaves (Mods / Dublagem) ou coloque o EBOOT.ELF em data\\.";
         FillLayoutAndSfo(out.bin_path, out);
         return false;
     }
@@ -302,7 +335,7 @@ bool LocateGame(const std::wstring& input, GameLocation& out)
         return false;
     }
     out.ok = false;
-    out.problem = util::Format(L"Nenhum EBOOT.ELF ou EBOOT.BIN encontrado em \"%s\". Coloque o dump em game\\PS3_GAME\\USRDIR\\ ou selecione a pasta do jogo.", baseDir.c_str());
+    out.problem = util::Format(L"Nenhum EBOOT.ELF ou EBOOT.BIN encontrado em \"%s\". Coloque os arquivos do jogo em game\\data\\ (game\\data\\EBOOT.ELF + conteúdo) ou selecione a pasta do jogo.", baseDir.c_str());
     return false;
 }
 
@@ -333,6 +366,8 @@ RuntimeStatus QueryRuntimeStatus(const std::wstring& root, const std::wstring& e
         };
         s.lift.elf = get(L"elf");
         s.lift.elf_sha256 = util::Lower(get(L"elf_sha256"));
+        s.lift.ppu_hash = get(L"ppu_hash");
+        s.lift.patches = _wtoi(get(L"patches").c_str());
         s.lift.finished_utc = get(L"finished_utc");
         s.lift.ppu_chunks = _wtoi(get(L"ppu_chunks").c_str());
         s.lift.spu_images = _wtoi(get(L"spu_images").c_str());

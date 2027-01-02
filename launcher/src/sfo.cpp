@@ -149,6 +149,7 @@ bool IsKnownGotTitleId(const std::wstring& title_id, std::wstring* region)
     // with a warning instead of inventing IDs here.
     struct Known { const wchar_t* id; const wchar_t* region; };
     static const Known kKnown[] = {
+        { L"BCUS98111", L"América do Norte" },
         { L"BCUS98231", L"América do Norte (Blu-ray)" },
         { L"BCES00533", L"Europa (Blu-ray)" },
     };

@@ -17,7 +17,7 @@ Variáveis de ambiente opcionais:
 - `GOW3_CLANG_CL` — caminho completo do `clang-cl.exe`
 - `PORT_LLVM` — pasta raiz de um LLVM portátil (espera `bin\clang-cl.exe`)
 - `PORT_MSVC` — pasta com `env.bat` que configura o ambiente MSVC
-- (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `GOW3_FPS` (60..240, padrão 60), `PS3_TITLE`, `PS3_VFS_ROOT`, `GOW3_ELF`, `GOW3_SHADER_CACHE_DIR` (cache persistente; o runtime mapeia para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento único; 0..3600), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`; por padrão é desligado), `D3D12_VSYNC=0` (o runtime já define sozinho quando `GOW3_FPS > 60` e a variável não existe), `RSX_NO_SHADER_DISK_CACHE=1` (desliga o cache em disco)
+- (runtime) `GOW3_WIDTH`, `GOW3_HEIGHT`, `GOW3_FPS` (60..240, padrão 60), `PS3_TITLE`, `PS3_VFS_ROOT` (raiz do VFS: layout PC `<root>` com `data\` + `saves\`, ou legado com `PS3_GAME\USRDIR\`), `PS3_SAVES_ROOT` (pasta de saves; no layout PC o runtime aponta para `<root>\saves` e cria `trophies\`), `GOW3_ELF`, `GOW3_PATCH_DOF` / `GOW3_PATCH_MLAA` / `GOW3_PATCH_MB` (`0`/`1`, padrão `0`; só valem para o EBOOT 1.03 verificado), `GOW3_SHADER_CACHE_DIR` (cache persistente; o runtime mapeia para `RSX_SHADER_CACHE_DIR`), `GOW3_WARMUP_SECONDS` (aquecimento único; 0..3600), `GOW3_ALLOW_SPU_INTERP=1` (reabilita `SPU_INTERP_UNLIFTED`; por padrão é desligado), `D3D12_VSYNC=0` (o runtime já define sozinho quando `GOW3_FPS > 60` e a variável não existe), `RSX_NO_SHADER_DISK_CACHE=1` (desliga o cache em disco), `AUDIO_RATE=1` / `AUDIO_PEAK=1` / `PS3_MUTE=1` (diagnóstico de áudio do runtime)
 - `GOW3_UPDATE_API` — sobrescreve a URL da API usada por `update.ps1 -Check` (testes/espelhos; padrão: `https://api.github.com/repos/paulocesarjesus2016-crypto/GOD-OF-WAR-3-RECOMP/releases/latest`)
 
 ## Por que `/MD`
@@ -36,9 +36,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 #    -Force     baixa o ZIP de novo e confere SHA-256
 #    -SkipVenv  não cria .venv
 
-# 2. Lift (requer dump em game\ ou -Elf)
+# 2. Lift (requer dump em game\data\EBOOT.ELF, game\PS3_GAME\USRDIR\EBOOT.ELF legado ou -Elf)
 powershell -ExecutionPolicy Bypass -File scripts\lift.ps1
-powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -Elf "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF" -Jobs 4
+powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -Elf "D:\dump\data\EBOOT.ELF" -Jobs 4
 powershell -ExecutionPolicy Bypass -File scripts\lift.ps1 -NoSpu
 
 # 3. Runtime
@@ -58,7 +58,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1 -Relift
 
 # 6. Executar
 powershell -ExecutionPolicy Bypass -File scripts\run.ps1
-powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_GAME\USRDIR\EBOOT.ELF -Width 1920 -Height 1080
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\data\EBOOT.ELF -Width 1920 -Height 1080
 ```
 
 ## O que os scripts geram
@@ -72,11 +72,11 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_
 | `work\logs\launcher-*.log` | saída dos workers disparados pelo launcher |
 | `work\logs\runtime-<timestamp>.log` | stdout/stderr do runtime iniciado pelo launcher (JOGAR) |
 | `work\logs\shader-optimize.log` | stdout/stderr do runtime em modo de aquecimento (Otimizar agora/Refazer) |
-| `work\shadercache\` | cache persistente de shaders D3D12 (`V_<hash>_<len>.bin`, `P_<hash>_<len>.bin`); PSOs ficam só em memória |
+| `work\shadercache\` | cache persistente de shaders D3D12 do backend real (`V_<hash>_<len>.bin`, `P_<hash>_<len>.bin`, formato `3GSC`: DXBC compilado + fonte HLSL para conferência); PSOs em memória ficam no cache próprio do backend |
 | `work\shader-opt-state.ini` | estado da última otimização (`status`, ELF SHA-256, duração, quadros, contagem/tamanho do cache, erro) |
 | `work\logs\launcher-update.log` | saída da última execução de `scripts\update.ps1` (Check / Download / Apply) |
 | `work\update-state.ini`, `work\update\` | estado da última verificação de atualização e pacote baixado (`result.ini`, `apply.log`, `Gow3Launcher.exe`) |
-| `build\launcher\launcher.ini` | configurações do launcher (`width`/`height`, `fps`, `shader_cache`, `shader_opt_seconds`, `update_check=0/1`, `music`...) |
+| `build\launcher\launcher.ini` | configurações do launcher (`width`/`height`, `fps`, `shader_cache`, `shader_opt_seconds`, `patch_dof`/`patch_mlaa`/`patch_mb`, `update_check=0/1`, `music`...) |
 
 O cache de shaders e o estado em `work\` são gerados pelo launcher/runtime e podem ser apagados a qualquer momento (o botão **Limpar cache** da aba Gráficos remove só os `V_*`/`P_*.bin` e o `shader-opt-state.ini`).
 
@@ -101,14 +101,15 @@ O cache de shaders e o estado em `work\` são gerados pelo launcher/runtime e po
 | `Baixar e atualizar` falha no SHA-256 | o download foi corrompido ou o asset não corresponde ao `SHA256SUMS.txt`; tente de novo ou baixe manualmente pela página de releases (botão **Abrir release no navegador**) |
 | Atualização aplicada mas o launcher não reiniciou | veja `work\update\apply.log`; o script espera o processo antigo fechar (até 30 s) antes de trocar o EXE |
 | Otimização de shaders termina como "INCOMPLETA" | veja `work\logs\shader-optimize.log` (o runtime precisa abrir o jogo, inicializar o D3D12 e só então fecha ao completar `GOW3_WARMUP_SECONDS`); o marcador esperado é `[warmup] complete seconds=.. frames=..`; se o EBOOT mudou, refaça a otimização |
-| Cache de shaders não parece ser usado | confira `[boot] shader cache: <pasta>` no log do runtime e se `shader_cache=1` no `launcher.ini` (com cache desligado o launcher passa `RSX_NO_SHADER_DISK_CACHE=1`); o cache é vinculado ao SHA-256 do EBOOT.ELF |
+| Cache de shaders não parece ser usado | confira `[boot] shader cache: <pasta>` e `[shader-disk-cache] (d3d12) enabled dir=...` no log do runtime e se `shader_cache=1` no `launcher.ini` (com cache desligado o launcher passa `RSX_NO_SHADER_DISK_CACHE=1`); o cache é vinculado ao SHA-256 do EBOOT.ELF |
+| Patches (DoF/MLAA/Motion Blur) não têm efeito | os patches de instrução só existem para o EBOOT 1.03 (PPU hash `19724fde16a5b111b7b4d2a065f5dccaf8e01962`): o `lift.ps1` precisa ter rodado sem aviso de "sem patches verificados" (`patches=1` em `work\lift-state.ini`) e o runtime precisa logar `[boot] patches: DoF=1 MLAA=1 MotionBlur=1`; se logar `EBOOT nao e a versao 1.03 esperada - patches desativados`, o ELF não é o 1.03 |
 | FPS acima de 60 não é atingido / jogo acelerado | acima de 60 o runtime usa `D3D12_VSYNC=0` e acelera o relógio de quadros/vblank do GCM; a taxa real depende do hardware e jogos presos ao vblank podem rodar mais rápido. Teste 60 FPS para comparar; um `D3D12_VSYNC` definido no ambiente sempre tem prioridade |
 | SPU não liftado não roda (halt/erro de branch SPU) | o runtime desliga `SPU_INTERP_UNLIFTED` por padrão para não interpretar SPU não liftado; refaça o lift sem `-NoSpu` (padrão) ou use `GOW3_ALLOW_SPU_INTERP=1` apenas para diagnóstico |
 
 ## Testes
 
 ```powershell
-# Self-test do launcher (headless): 108 verificações
+# Self-test do launcher (headless): 124 verificações
 Start-Process build\launcher\Gow3Launcher.exe -ArgumentList '--self-test',"`"$PWD\work\logs\selftest.txt`"" -Wait -PassThru | Select-Object -ExpandProperty ExitCode
 Get-Content work\logs\selftest.txt -Encoding UTF8
 
@@ -116,7 +117,7 @@ Get-Content work\logs\selftest.txt -Encoding UTF8
 build\launcher\Gow3Launcher.exe --game C:\caminho\do\dump --tab 1
 
 # Runtime direto no console
-powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\PS3_GAME\USRDIR\EBOOT.ELF
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Runtime -Elf game\data\EBOOT.ELF
 ```
 
 Observação: `work\` e `build\` são 100% gerados pelos scripts e podem ser apagados

@@ -8,6 +8,11 @@
 #     estao em curso (evita liberar o wait do barrier cedo demais)
 #   - helpers de taskset SPU: sinalizar toda task parked no wait object da
 #     LFQueue, lembrar o taskset de cada wait object e medir pass em curso
+#   - layout PC: fallback de ps3_vfs_ps3game_fallback para <root>/data e
+#     PS3_SAVES_ROOT em cellSaveData/sceNpTrophy (<root>/saves + trophies)
+#   - cache persistente de shaders do backend D3D12 real (rsx_d3d12_backend):
+#     blobs DXBC em disco por hash do HLSL, com o mesmo nome V_/P_*.bin que o
+#     launcher conta em work\shadercache
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\apply-sdk-patches.ps1
 param()
@@ -25,7 +30,10 @@ $targets = @(
     'libs\video\cellVideoOut.c',
     'libs\video\rsx_d3d12_backend.c',
     'libs\spurs\cellSpurs.c',
-    'runtime\spu\spu_workload.c'
+    'runtime\spu\spu_workload.c',
+    'runtime\syscalls\sys_fs.c',
+    'libs\system\cellSaveData.c',
+    'libs\network\sceNpTrophy.c'
 )
 
 # O zip do SDK vem com CRLF e o patch usa LF: normaliza os arquivos alvo.
@@ -43,20 +51,34 @@ foreach ($t in $targets) {
 $git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $git) { Fail 'git nao encontrado no PATH (necessario para aplicar o patch do SDK).' }
 
+# git grava o motivo de um --check que falha em stderr; com EAP=Stop o
+# PowerShell 5.1 transforma isso em erro terminante antes de testar o
+# proximo caminho, entao as chamadas ao git rodam com EAP=Continue.
+function Invoke-GitApply {
+    param([string[]]$GitArgs)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & git -c core.autocrlf=false apply -p1 @GitArgs 2>$null | Out-Null
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
 Push-Location $sdkRoot
 try {
-    & git -c core.autocrlf=false apply -p1 -R --check $patch 2>$null
-    if ($LASTEXITCODE -eq 0) {
+    if ((Invoke-GitApply @('-R', '--check', $patch)) -eq 0) {
         Write-Ok 'Patch do SDK ja aplicado'
         return
     }
-    & git -c core.autocrlf=false apply -p1 --check $patch 2>$null
-    if ($LASTEXITCODE -ne 0) {
+    if ((Invoke-GitApply @('--check', $patch)) -ne 0) {
         Fail 'Patch do SDK nao aplica. Rode setup.ps1 -Force para baixar o SDK pristino de novo.'
     }
-    & git -c core.autocrlf=false apply -p1 $patch
-    if ($LASTEXITCODE -ne 0) { Fail 'git apply falhou ao aplicar o patch do SDK.' }
-    Write-Ok 'Patch do SDK aplicado (4 arquivos)'
+    if ((Invoke-GitApply @($patch)) -ne 0) {
+        Fail 'git apply falhou ao aplicar o patch do SDK.'
+    }
+    Write-Ok 'Patch do SDK aplicado (7 arquivos)'
 } finally {
     Pop-Location
 }

@@ -71,6 +71,9 @@ Settings LoadSettings(const std::wstring& path, const std::wstring& root)
     if (so >= 15 && so <= 600) s.shader_opt_seconds = so;
     int fp = _wtoi(get(L"fps").c_str());
     if (fp >= 60 && fp <= 240) s.fps = fp;
+    s.patch_dof = (get(L"patch_dof") == L"1") ? 1 : 0;
+    s.patch_mlaa = (get(L"patch_mlaa") == L"1") ? 1 : 0;
+    s.patch_mb = (get(L"patch_mb") == L"1") ? 1 : 0;
     int w = _wtoi(get(L"width").c_str());
     int h = _wtoi(get(L"height").c_str());
     if (w >= 320 && w <= 7680) s.width = w;
@@ -93,6 +96,9 @@ bool SaveSettings(const std::wstring& path, const Settings& s)
         { L"shader_cache", std::to_wstring(s.shader_cache ? 1 : 0) },
         { L"shader_opt_seconds", std::to_wstring(s.shader_opt_seconds) },
         { L"fps", std::to_wstring(s.fps) },
+        { L"patch_dof", std::to_wstring(s.patch_dof ? 1 : 0) },
+        { L"patch_mlaa", std::to_wstring(s.patch_mlaa ? 1 : 0) },
+        { L"patch_mb", std::to_wstring(s.patch_mb ? 1 : 0) },
         { L"width", std::to_wstring(s.width) },
         { L"height", std::to_wstring(s.height) },
         { L"last_play_utc", std::to_wstring(s.last_play_utc) },

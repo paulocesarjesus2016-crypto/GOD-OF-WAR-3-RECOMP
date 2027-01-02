@@ -6,7 +6,7 @@ Python do `.venv` criado por `scripts\setup.ps1`.
 ## Visão geral
 
 ```
-game\PS3_GAME\USRDIR\EBOOT.ELF  (ou -Elf / EBOOT.ELF decriptado)
+game\data\EBOOT.ELF  (layout PC; ou game\PS3_GAME\USRDIR\EBOOT.ELF legado, ou -Elf)
         │
         ▼
 [1] ppu_loader.py   EBOOT.ELF -o work\meta
@@ -15,7 +15,12 @@ game\PS3_GAME\USRDIR\EBOOT.ELF  (ou -Elf / EBOOT.ELF decriptado)
         │  work\meta\<stem>.image.json       (segmentos/mapa de memória)
         │  work\meta\<stem>.loader.json      (entrada/OPD/TOC)
         ▼
-[2] ppu_lifter.py   EBOOT.ELF --functions … --hle-stubs … --chunk-lines N [-jobs N] -o work\recomp
+[1b] ppu_hash.py    EBOOT.ELF -> PPU hash no formato do RPCS3
+        │  hash 19724fde16a5b111b7b4d2a065f5dccaf8e01962 (EBOOT 1.03) ->
+        │  scripts\patches\ppu-insn-patches-1.03.json (3 patches verificados)
+        ▼
+[2] ppu_lifter.py   EBOOT.ELF --functions … --hle-stubs … --chunk-lines N [-jobs N]
+        │             [--insn-patches scripts\patches\ppu-insn-patches-1.03.json]
         │  work\recomp\ppu_recomp.h
         │  work\recomp\ppu_recomp_*.cpp      (um por chunk; N linhas por chunk)
         │  work\recomp\ppu_recomp.c          (tabela de funções / despacho)
@@ -31,8 +36,33 @@ game\PS3_GAME\USRDIR\EBOOT.ELF  (ou -Elf / EBOOT.ELF decriptado)
         │  work\spu\lifted\<imagem>\spu_recomp.c
         │  work\spu\lifted\spu_workloads.c            (registro por construtor)
         ▼
-[5] work\lift-state.ini  (elf, elf_sha256, ppu_chunks, spu_images, chunk_lines, elapsed_seconds, finished_utc)
+[5] work\lift-state.ini  (elf, elf_sha256, ppu_hash, patches, ppu_chunks,
+                          spu_images, chunk_lines, elapsed_seconds, finished_utc)
 ```
+
+### Patches de instrução (visuais) verificados por versão
+
+`scripts\patches\ppu-insn-patches-1.03.json` lista os patches do EBOOT 1.03
+(PPU hash `19724fde16a5b111b7b4d2a065f5dccaf8e01962`), com endereço, palavra
+original, palavra nova, guard e nota:
+
+| Patch | Endereço | Original | Novo | Guard | Efeito |
+|---|---|---|---|---|---|
+| Disable Depth of Field | `0x001C14AC` | `0x801D0010` (`lwz r0,0x10(r29)`) | `0x38000000` (`li r0,0`) | `g_port_patch_dof` | profundidade de campo desligada |
+| Disable MLAA | `0x0023137C` | `0x4BFFF8D1` (`bl 0x00230C4C`) | `0x60000000` (`nop`) | `g_port_patch_mlaa` | passe MLAA pulado; o runtime também zera a palavra de flag em `0x0052BF2C` (`0x00000001` → `0`) |
+| Disable Motion Blur | `0x001C57E4` | `0x801F0010` (`lwz r0,0x10(r31)`) | `0x38000000` (`li r0,0`) | `g_port_patch_mb` | motion blur desligado |
+
+O `ppu_lifter.py --insn-patches` confere a palavra original contra o ELF,
+recusa branch/CR nos bits 16–19 da palavra nova e emite
+`if (guard) { alt } else { original }` mais `extern "C" int guard;`. O
+`lift.ps1` só passa a lista quando o hash PPU do ELF é o 1.03 verificado (outro
+ELF gera lift sem patches). Os guards vivem em `runtime\main.cpp`
+(`g_port_patch_dof`, `g_port_patch_mlaa`, `g_port_patch_mb`), valem 0 por padrão
+e são ligados por `GOW3_PATCH_DOF`, `GOW3_PATCH_MLAA` e `GOW3_PATCH_MB`
+(`1`/`0`, definidos pelo launcher pelos toggles da aba Gráficos). Antes de
+aplicar, o runtime confere as palavras originais na memória do convidado; se o
+EBOOT não for o 1.03 esperado, mostra `[boot] patches: EBOOT nao e a versao
+1.03 esperada - patches desativados` e opera sem patches.
 
 O lift de SPU é o caminho padrão (o launcher nunca passa `-NoSpu`): o runtime
 compila as imagens SPU lifted (`PORT_ENABLE_SPU=ON`). Sem elas (`-NoSpu`, só para
@@ -45,18 +75,23 @@ código gerado em runtime (SMC).
 ### `scripts\lift.ps1`
 
 1. Resolve o ELF: `-Elf` → `-GameDir` → `game\` → `game_dir` do
-   `build\launcher\launcher.ini` → `launcher.ini` da raiz; procura
-   `EBOOT.ELF`/`EBOOT.BIN` na raiz, em `USRDIR\` e em `PS3_GAME\USRDIR\`.
+   `build\launcher\launcher.ini` → `launcher.ini` da raiz; procura primeiro
+   `data\EBOOT.ELF`/`data\EBOOT.BIN` (layout PC), depois na raiz, em `USRDIR\` e
+   em `PS3_GAME\USRDIR\` (layout legado).
 2. Sanity check do binário: rejeita SELF (`SCE\0`), arquivo sem assinatura ELF e
    qualquer coisa que não seja **ELF64, big-endian, e_machine 0x15 (PPC64)**.
-3. Calcula SHA-256 e executa, registrando cada saída em `work\logs\lift-*.log`:
+3. Calcula SHA-256 e o hash PPU (`scripts\ppu_hash.py`); se o hash for o do
+   EBOOT 1.03 (`19724fde16a5b111b7b4d2a065f5dccaf8e01962`), passa
+   `--insn-patches scripts\patches\ppu-insn-patches-1.03.json` ao lifter.
+   Executa, registrando cada saída em `work\logs\lift-*.log`:
    - `ppu_loader.py` (`lift-loader.log`)
    - `ppu_lifter.py` (`lift-ppu.log`) — antes, apaga os arquivos soltos de
      `work\recomp` para não misturar TUs de lifts antigos
    - `gen_hle_nids.py` (`lift-hle-nids.log`)
    - `extract_spu_images.py` (`lift-spu-extract.log`) e
-     `build_spu_workloads.py` (`lift-spu.log`) — pulados com `-NoSpu`
-4. Grava `work\lift-state.ini`.
+     `build_spu_workloads.py` (`lift-spu.log`) — pulados com `-NoSpu` (o
+     `spu_images` do estado passa a contar as imagens já extraídas em `work\spu\images`)
+4. Grava `work\lift-state.ini` (incluindo `ppu_hash` e `patches`).
 
 Parâmetros: `-Elf`, `-GameDir`, `-FunctionsJson` (lista curada de funções no
 formato do `ppu_loader`, útil para lift parcial/rápido), `-ChunkLines` (padrão
@@ -88,8 +123,11 @@ formato do `ppu_loader`, útil para lift parcial/rápido), `-ChunkLines` (padrã
 - `-NoSpu` configura `-DPORT_ENABLE_SPU=OFF` (só para diagnóstico); `-Clean` apaga o build dir antes.
 - `-Jobs` padrão: `clamp(RAM livre GB / 3, 1, 6)` (evita OOM com TUs gigantes).
 - Saída: `build\runtime\Gow3Recomp.exe`; log completo em `work\logs\build-runtime.log`.
-- Nada do build altera `sdk\ps3recomp`: cache de shaders, FPS e aquecimento vivem em
-  `runtime\main.cpp` e no launcher.
+- O build chama `apply-sdk-patches.ps1` (patch versionado do SDK pristino); FPS,
+  aquecimento, layout PC de saves e patches de instrução vivem em
+  `runtime\main.cpp` e no launcher. O cache persistente de shaders do backend
+  D3D12 real (`rsx_d3d12_backend.c`) e o mapeamento `<root>/data/` do VFS fazem
+  parte do patch do SDK.
 
 ### `scripts\prepare.ps1`
 

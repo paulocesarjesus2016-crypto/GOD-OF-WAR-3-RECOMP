@@ -49,6 +49,8 @@
 #ifndef _WIN32
 #include "guest_arena.h"   /* the 4 GB aligned guest arena, see alloc_guest_vm */
 #include <time.h>          /* clock_gettime for the sub-ms frame clock */
+#include <sys/stat.h>      /* stat/mkdir for the PC layout probe */
+#include <strings.h>       /* strcasecmp */
 #endif
 
 #if defined(__APPLE__)
@@ -84,6 +86,8 @@ void     ps3_load_prx_modules(void);
 
 /* libs/system/cellGame.c: read TITLE_ID/TITLE/CATEGORY from PARAM.SFO. */
 void     cellGame_init_from_paramsfo(const char* sfo_path);
+void     cellGame_set_title_id(const char* title_id);
+void     cellGame_set_title(const char* title);
 
 extern const char* ppu_vfs_root;              /* host dir the PS3 mount points map into */
 void     ps3_host_quit(const char* why);      /* cellSysutil.c: REQUEST_EXITGAME, then exit 0 */
@@ -411,23 +415,140 @@ static DWORD WINAPI frame_clock(LPVOID)
 }
 
 /* ---------------------------------------------------------------------------
- * VFS root
+ * VFS root and PC layout
  * -----------------------------------------------------------------------*/
-/* Derive the directory holding PS3_GAME from the EBOOT path
- * <root>/PS3_GAME/USRDIR/EBOOT.elf -> <root>. $PS3_VFS_ROOT overrides. */
+/* PC layout: <root>/data/ holds what USRDIR used to hold (EBOOT.elf, .PSARC,
+ * CINEMATICS, SOUNDS, ...), <root>/saves/ holds save data and trophies.
+ * Legacy PS3 disc layout (<root>/PS3_GAME/USRDIR/...) keeps working. */
 static char s_vfs_root[1024];
+static int  s_pc_layout = 0;
 
+static int g3_is_dir(const char* path)
+{
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+static int g3_eq_ci(const char* a, const char* b)
+{
+#ifdef _WIN32
+    return _stricmp(a, b) == 0;
+#else
+    return strcasecmp(a, b) == 0;
+#endif
+}
+
+/* Derive the VFS root from the EBOOT path:
+ *   PC layout:     <root>/data/EBOOT.elf            -> <root>
+ *   legacy layout: <root>/PS3_GAME/USRDIR/EBOOT.elf -> <root>
+ * $PS3_VFS_ROOT overrides the path; the PC layout marker (<root>/data without
+ * <root>/PS3_GAME) still switches saves/trophies to <root>/saves. */
 static void derive_vfs_root(const char* eboot)
 {
-    const char* env = getenv("PS3_VFS_ROOT");
-    if (env && *env) { ppu_vfs_root = env; return; }
+    char norm[1024];
+    strncpy(norm, eboot, sizeof norm - 1);
+    norm[sizeof norm - 1] = 0;
+    for (char* p = norm; *p; p++) if (*p == '\\') *p = '/';
 
-    strncpy(s_vfs_root, eboot, sizeof s_vfs_root - 1);
-    for (char* p = s_vfs_root; *p; p++) if (*p == '\\') *p = '/';
-    /* strip EBOOT.elf, USRDIR and PS3_GAME */
-    for (int i = 0; i < 3; i++) { char* s = strrchr(s_vfs_root, '/'); if (s) *s = 0; }
+    int in_data = 0;
+    char* slash = strrchr(norm, '/');
+    if (slash) {
+        *slash = 0;
+        const char* base = strrchr(norm, '/');
+        base = base ? base + 1 : norm;
+        in_data = g3_eq_ci(base, "data");
+    }
+
+    const char* env = getenv("PS3_VFS_ROOT");
+    if (env && *env) {
+        snprintf(s_vfs_root, sizeof s_vfs_root, "%s", env);
+    } else if (in_data && slash) {
+        /* <root>/data/EBOOT.elf -> <root> */
+        snprintf(s_vfs_root, sizeof s_vfs_root, "%s", norm);
+    } else {
+        snprintf(s_vfs_root, sizeof s_vfs_root, "%s", norm);
+        /* legacy: strip EBOOT.elf, USRDIR and PS3_GAME */
+        for (int i = 0; i < 3; i++) { char* s = strrchr(s_vfs_root, '/'); if (s) *s = 0; }
+    }
     if (!s_vfs_root[0]) strcpy(s_vfs_root, ".");
+    for (char* p = s_vfs_root; *p; p++) if (*p == '\\') *p = '/';
     ppu_vfs_root = s_vfs_root;
+
+    char data_probe[1100], ps3game_probe[1100], saves[1100], trophies[1100];
+    snprintf(data_probe, sizeof data_probe, "%s/data", s_vfs_root);
+    snprintf(ps3game_probe, sizeof ps3game_probe, "%s/PS3_GAME", s_vfs_root);
+    s_pc_layout = (in_data && !(env && *env)) ||
+                  (g3_is_dir(data_probe) && !g3_is_dir(ps3game_probe));
+    if (!s_pc_layout) return;
+
+    snprintf(saves, sizeof saves, "%s/saves", s_vfs_root);
+    snprintf(trophies, sizeof trophies, "%s/saves/trophies", s_vfs_root);
+#ifdef _WIN32
+    if (!g3_is_dir(saves)) CreateDirectoryA(saves, NULL);
+    if (g3_is_dir(saves) && !g3_is_dir(trophies)) CreateDirectoryA(trophies, NULL);
+    _putenv_s("PS3_SAVES_ROOT", saves);
+#else
+    if (!g3_is_dir(saves)) mkdir(saves, 0755);
+    if (g3_is_dir(saves) && !g3_is_dir(trophies)) mkdir(trophies, 0755);
+    setenv("PS3_SAVES_ROOT", saves, 1);
+#endif
+    printf("[boot] PC layout: data=%s/data saves=%s\n", s_vfs_root, saves);
+}
+
+/* ---------------------------------------------------------------------------
+ * Optional instruction patches (scripts/patches/ppu-insn-patches-1.03.json)
+ * -----------------------------------------------------------------------*/
+/* Guards referenced by the lifted code: 0 = original instruction, 1 = patched.
+ * They are only emitted into a lift generated from the 1.03 EBOOT that the
+ * patch set was verified against. */
+extern "C" int g_port_patch_dof = 0;
+extern "C" int g_port_patch_mlaa = 0;
+extern "C" int g_port_patch_mb = 0;
+
+static uint32_t g3_vm_read32_be(uint32_t addr)
+{
+    uint32_t raw = 0;
+    memcpy(&raw, vm_base + addr, 4);
+    return ((raw & 0x000000FFu) << 24) | ((raw & 0x0000FF00u) << 8) |
+           ((raw & 0x00FF0000u) >> 8)  | ((raw & 0xFF000000u) >> 24);
+}
+
+static void g3_vm_write32_be(uint32_t addr, uint32_t val)
+{
+    uint32_t raw = ((val & 0x000000FFu) << 24) | ((val & 0x0000FF00u) << 8) |
+                   ((val & 0x00FF0000u) >> 8)  | ((val & 0xFF000000u) >> 24);
+    memcpy(vm_base + addr, &raw, 4);
+}
+
+static void apply_port_patches(void)
+{
+    if (!g_port_patch_dof && !g_port_patch_mlaa && !g_port_patch_mb) {
+        printf("[boot] patches: desativados (DoF=0 MLAA=0 MotionBlur=0)\n");
+        return;
+    }
+    /* The patch addresses belong to the 1.03 EBOOT. Verify the original words
+     * before trusting them on whatever ELF was loaded. */
+    if (!vm_base ||
+        g3_vm_read32_be(0x001C14ACu) != 0x801D0010u ||
+        g3_vm_read32_be(0x001C57E4u) != 0x801F0010u ||
+        g3_vm_read32_be(0x0023137Cu) != 0x4BFFF8D1u ||
+        g3_vm_read32_be(0x0052BF2Cu) != 0x00000001u) {
+        printf("[boot] patches: EBOOT nao e a versao 1.03 esperada - patches desativados\n");
+        g_port_patch_dof = g_port_patch_mlaa = g_port_patch_mb = 0;
+        return;
+    }
+    if (g_port_patch_mlaa) {
+        /* The MLAA skip is gated by a data byte at 0x0052BF2F (word at
+         * 0x0052BF2C, big-endian 1): clearing it disables the MLAA pass. */
+        g3_vm_write32_be(0x0052BF2Cu, 0u);
+    }
+    printf("[boot] patches: DoF=%d MLAA=%d MotionBlur=%d\n",
+           g_port_patch_dof, g_port_patch_mlaa, g_port_patch_mb);
 }
 
 /* ---------------------------------------------------------------------------
@@ -632,6 +753,9 @@ int main(int argc, char** argv)
     g_window_height = env_u32("GOW3_HEIGHT", DEFAULT_WINDOW_HEIGHT, 240, 4320);
     g_warmup_seconds = env_u32("GOW3_WARMUP_SECONDS", 0, 0, 3600);
     g_target_fps = env_u32("GOW3_FPS", 60, 60, 240);
+    g_port_patch_dof  = (int)env_u32("GOW3_PATCH_DOF",  0, 0, 1);
+    g_port_patch_mlaa = (int)env_u32("GOW3_PATCH_MLAA", 0, 0, 1);
+    g_port_patch_mb   = (int)env_u32("GOW3_PATCH_MB",   0, 0, 1);
 
     /* Above 60 FPS Present(1,0) would cap the swap chain at the display
      * refresh; let the D3D12 backend present unthrottled so the frame clock
@@ -721,6 +845,8 @@ int main(int argc, char** argv)
 
     derive_vfs_root(elf_arg);
     printf("[boot] VFS root: %s\n", ppu_vfs_root);
+    printf("[boot] layout: %s\n", s_pc_layout ? "PC (data/ + saves/)" : "PS3 legado (PS3_GAME/USRDIR)");
+    apply_port_patches();
 
     /* Title id / title / category from the game's own PARAM.SFO, before
      * cellGame is called. Without this cellGame keeps its BLES00000
@@ -728,9 +854,10 @@ int main(int argc, char** argv)
      * INTRO/BOOT0_<id>.GTF, WAD/.../LANGS_<id>.TXT) that do not exist. */
     {
         static const char* const kSfoLayouts[] = {
-            "%s/PS3_GAME/PARAM.SFO",   /* vfs root = disc root   */
-            "%s/../PARAM.SFO",         /* vfs root = .../USRDIR  */
-            "%s/PARAM.SFO",            /* vfs root = the game dir */
+            "%s/PS3_GAME/PARAM.SFO",   /* legacy: vfs root = disc root   */
+            "%s/data/PARAM.SFO",       /* PC layout: <root>/data/        */
+            "%s/PARAM.SFO",            /* vfs root = the game dir / PC   */
+            "%s/../PARAM.SFO",         /* vfs root = .../USRDIR          */
         };
         char sfo[1100];
         int found = 0;
@@ -739,9 +866,14 @@ int main(int argc, char** argv)
             FILE* f = fopen(sfo, "rb");
             if (f) { fclose(f); found = 1; break; }
         }
-        if (!found)
+        if (!found) {
             snprintf(sfo, sizeof sfo, "%s/PS3_GAME/PARAM.SFO", ppu_vfs_root);
-        cellGame_init_from_paramsfo(sfo);
+            printf("[boot] PARAM.SFO nao encontrado; usando TITLE_ID BCUS98111\n");
+            cellGame_set_title_id("BCUS98111");
+            cellGame_set_title("God of War III");
+        } else {
+            cellGame_init_from_paramsfo(sfo);
+        }
     }
 
     ppu_recomp_register();   /* lifted function table -> address map */

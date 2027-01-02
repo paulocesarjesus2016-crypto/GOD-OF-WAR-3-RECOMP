@@ -1,8 +1,8 @@
 # Lift estatico do God of War III (PS3): EBOOT.ELF -> C++ (work\recomp) + SPU (work\spu).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\lift.ps1
-#   ... -Elf "D:\dump\PS3_GAME\USRDIR\EBOOT.ELF"
-#   ... -GameDir "D:\dump"        pasta com PS3_GAME (ou a propria PS3_GAME)
+#   ... -Elf "D:\dump\data\EBOOT.ELF"   (layout legado PS3_GAME\USRDIR tambem e aceito)
+#   ... -GameDir "D:\dump"        pasta do jogo (com data\ ou PS3_GAME\USRDIR)
 #   ... -ChunkLines 150000        tamanho maximo dos arquivos PPU gerados
 #   ... -Jobs 4                   processos do ppu_lifter (padrao: nucleos)
 #   ... -NoSpu                    nao extrai/lifta imagens SPU
@@ -64,6 +64,7 @@ function Resolve-GameElf {
     foreach ($r in ($roots | Select-Object -Unique)) {
         if (-not (Test-Path $r)) { continue }
         $direct = @(
+            (Join-Path $r 'data\EBOOT.ELF'), (Join-Path $r 'data\EBOOT.BIN'),
             (Join-Path $r 'EBOOT.ELF'), (Join-Path $r 'EBOOT.BIN'),
             (Join-Path $r 'USRDIR\EBOOT.ELF'), (Join-Path $r 'USRDIR\EBOOT.BIN'),
             (Join-Path $r 'PS3_GAME\USRDIR\EBOOT.ELF'), (Join-Path $r 'PS3_GAME\USRDIR\EBOOT.BIN')
@@ -73,6 +74,7 @@ function Resolve-GameElf {
                 if ($d -match '\.ELF$') { $elfs += (Resolve-Path $d).Path } else { $bins += (Resolve-Path $d).Path }
             }
         }
+        if ($elfs.Count -gt 0) { break }
         Get-ChildItem -Path $r -Recurse -Depth 4 -File -ErrorAction SilentlyContinue -Include 'EBOOT.ELF', 'EBOOT.BIN', 'eboot.elf', 'eboot.bin' | ForEach-Object {
             if ($_.Extension -ieq '.elf') { $elfs += $_.FullName } else { $bins += $_.FullName }
         }
@@ -82,9 +84,9 @@ function Resolve-GameElf {
 
     if ($elfs.Count -gt 0) { return $elfs[0] }
     if ($bins.Count -gt 0) {
-        Fail ("So achei EBOOT.BIN criptografado em: {0}`n      Decripte para EBOOT.ELF ao lado do BIN: powershell -File scripts\decrypt-eboot.ps1 -Keys <arquivo_de_chaves>`n      (ou copie o EBOOT.ELF que o RPCS3 extraiu para game\)." -f $bins[0])
+        Fail ("So achei EBOOT.BIN criptografado em: {0}`n      Decripte para EBOOT.ELF ao lado do BIN: powershell -File scripts\decrypt-eboot.ps1 -Keys <arquivo_de_chaves>`n      (ou copie o EBOOT.ELF que o RPCS3 extraiu para game\data\)." -f $bins[0])
     }
-    Fail 'Nao achei EBOOT.ELF. Copie a pasta PS3_GAME do disco de God of War III (PS3) para game\ (game\PS3_GAME\USRDIR\EBOOT.ELF) ou passe -Elf <caminho>.'
+    Fail 'Nao achei EBOOT.ELF. Copie o jogo para game\data\ (game\data\EBOOT.ELF + arquivos) ou passe -Elf <caminho>.'
 }
 
 $elfPath = Resolve-GameElf -ExplicitElf $Elf -GameDirParam $GameDir
@@ -109,6 +111,29 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 $elfHash = (Get-FileHash $elfPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Step "ELF: $elfPath"
 Write-Ok "SHA-256: $elfHash"
+
+# Hash PPU no formato do RPCS3 (identifica a versao do EBOOT para os patches
+# de instrucao verificados em scripts\patches\ppu-insn-patches-*.json).
+$ppuHashRaw = & $python (Join-Path $PSScriptRoot 'ppu_hash.py') $elfPath 2>$null
+if ($LASTEXITCODE -ne 0) { Fail "Nao foi possivel calcular o hash PPU de $elfPath." }
+$ppuHash = ("$ppuHashRaw" | Select-Object -Last 1).Trim().ToLowerInvariant()
+if ($ppuHash -notmatch '^[0-9a-f]{40}$') { Fail "Hash PPU invalido: '$ppuHash'." }
+Write-Ok "PPU hash: $ppuHash"
+
+# Versoes com lista de patches verificada (bytes originais conferidos no ELF).
+$knownPatchSets = @{
+    '19724fde16a5b111b7b4d2a065f5dccaf8e01962' = 'ppu-insn-patches-1.03.json'
+}
+$insnPatchFile = ''
+$patchCount = 0
+if ($knownPatchSets.ContainsKey($ppuHash)) {
+    $insnPatchFile = Join-Path $PSScriptRoot ('patches\' + $knownPatchSets[$ppuHash])
+    if (-not (Test-Path $insnPatchFile)) { Fail "Lista de patches nao encontrada: $insnPatchFile" }
+    $patchCount = 1
+    Write-Ok "Patches de instrucao: $($knownPatchSets[$ppuHash])"
+} else {
+    Write-Warn "PPU hash sem patches verificados; lift sera gerado sem patches (DoF/MLAA/Motion Blur)."
+}
 
 function Invoke-Py {
     param([string]$Title, [string[]]$Arguments, [string]$LogName)
@@ -155,6 +180,7 @@ $lifterArgs = @(
     '--chunk-lines', "$ChunkLines", '-o', $outDir
 )
 if ($Jobs -gt 0) { $lifterArgs += @('--jobs', "$Jobs") }
+if ($insnPatchFile) { $lifterArgs += @('--insn-patches', $insnPatchFile) }
 Invoke-Py -Title 'ppu_lifter (PowerPC -> C++)' -Arguments $lifterArgs -LogName 'lift-ppu.log'
 if (-not (Test-Path (Join-Path $outDir 'ppu_recomp.h'))) { Fail 'ppu_lifter nao gerou work\recomp\ppu_recomp.h.' }
 
@@ -183,7 +209,8 @@ if (-not $NoSpu) {
         Write-Warn 'Nenhum ELF SPU embutido no EBOOT.ELF; o runtime vai usar o interpretador SPU.'
     }
 } else {
-    Write-Warn 'Lift de SPU pulado (-NoSpu).'
+    Write-Warn 'Lift de SPU pulado (-NoSpu); contando as imagens SPU ja extraidas.'
+    $spuCount = @(Get-ChildItem $imagesDir -Filter '*.elf' -File -ErrorAction SilentlyContinue).Count
 }
 
 # --- 5. Estado para o launcher ---------------------------------------------
@@ -198,6 +225,8 @@ $state = @(
     ("finished_utc={0}" -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))
     ("elf={0}" -f $relElf)
     ("elf_sha256={0}" -f $elfHash)
+    ("ppu_hash={0}" -f $ppuHash)
+    ("patches={0}" -f $patchCount)
     ("ppu_chunks={0}" -f $chunkCount)
     ("spu_images={0}" -f $spuCount)
     ("chunk_lines={0}" -f $ChunkLines)

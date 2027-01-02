@@ -196,7 +196,7 @@ bool AppState::Preconditions(std::wstring* why) const
 {
     std::wstring w;
     if (!loc.ok) {
-        w = loc.needs_decrypt ? L"EBOOT.BIN criptografado — decripte em Mods / Dublagem."
+        w = loc.needs_decrypt ? L"EBOOT.BIN protegido — use a decriptação em Mods / Dublagem."
                               : (loc.problem.empty() ? L"Jogo não localizado." : loc.problem);
     } else if (!status.runtime_exe) {
         w = L"Runtime não compilado (build\\runtime\\Gow3Recomp.exe). Use Mods / Dublagem.";
@@ -241,7 +241,11 @@ bool AppState::LaunchRuntime(std::wstring& err)
         { L"PS3_TITLE", L"God of War III" },
         { L"PS3_VFS_ROOT", loc.vfs_root },
         { L"GOW3_ELF", loc.elf_path },
+        { L"GOW3_PATCH_DOF", settings.patch_dof ? L"1" : L"0" },
+        { L"GOW3_PATCH_MLAA", settings.patch_mlaa ? L"1" : L"0" },
+        { L"GOW3_PATCH_MB", settings.patch_mb ? L"1" : L"0" },
     };
+    if (loc.pc_layout) overrides.push_back({ L"PS3_SAVES_ROOT", loc.saves_dir });
     if (settings.shader_cache != 0) {
         sopt::EnsureCacheDir(shader_cache_dir);
         overrides.push_back({ L"GOW3_SHADER_CACHE_DIR", shader_cache_dir });
@@ -321,7 +325,11 @@ bool AppState::StartShaderOptimize(std::wstring& err)
         { L"GOW3_ELF", loc.elf_path },
         { L"GOW3_SHADER_CACHE_DIR", shader_cache_dir },
         { L"GOW3_WARMUP_SECONDS", std::to_wstring(seconds) },
+        { L"GOW3_PATCH_DOF", settings.patch_dof ? L"1" : L"0" },
+        { L"GOW3_PATCH_MLAA", settings.patch_mlaa ? L"1" : L"0" },
+        { L"GOW3_PATCH_MB", settings.patch_mb ? L"1" : L"0" },
     };
+    if (loc.pc_layout) overrides.push_back({ L"PS3_SAVES_ROOT", loc.saves_dir });
     std::vector<wchar_t> env = BuildEnvironment(overrides);
 
     PROCESS_INFORMATION pi{};

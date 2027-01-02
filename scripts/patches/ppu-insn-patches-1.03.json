@@ -1,0 +1,27 @@
+{
+  "title": "God of War III (BCUS98111/EBOOT 1.03, PPU hash 19724fde16a5b111b7b4d2a065f5dccaf8e01962)",
+  "source": "RPCS3 patch.yml 1.03 entries (Disable Depth of Field, Disable MLAA, Disable Motion Blur), verified against the local EBOOT.elf bytes",
+  "patches": [
+    {
+      "addr": "0x001C14AC",
+      "orig": "0x801D0010",
+      "new": "0x38000000",
+      "guard": "g_port_patch_dof",
+      "note": "Disable Depth of Field: lwz r0,0x10(r29) -> li r0,0 (needs GOW3_PATCH_DOF=1)"
+    },
+    {
+      "addr": "0x0023137C",
+      "orig": "0x4BFFF8D1",
+      "new": "0x60000000",
+      "guard": "g_port_patch_mlaa",
+      "note": "Disable MLAA: bl 0x00230C4C -> nop (needs GOW3_PATCH_MLAA=1; runtime also clears the flag word at 0x0052BF2C)"
+    },
+    {
+      "addr": "0x001C57E4",
+      "orig": "0x801F0010",
+      "new": "0x38000000",
+      "guard": "g_port_patch_mb",
+      "note": "Disable Motion Blur: lwz r0,0x10(r31) -> li r0,0 (needs GOW3_PATCH_MB=1)"
+    }
+  ]
+}
